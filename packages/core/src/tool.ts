@@ -1,12 +1,13 @@
 export * as Tool from "./tool.js"
 export { CallID, Content, Error, FileContent, TextContent } from "@opencode/schema/tool"
-export type { Context, Info, Metadata, Namespace, Options, Result } from "@opencode/schema/tool"
+export type { Calls, Context, Info, Metadata, Namespace, Options, Result } from "@opencode/schema/tool"
 
 import { ToolDefinition, type ToolCall } from "@opencode/ai/effect"
 import type { CodeMode } from "@opencode/codemode"
 import { Tool } from "@opencode/schema/tool"
+import { Identifier } from "@opencode/schema/identifier"
 import { isRecord } from "@opencode/util/record"
-import { Context, Effect, Layer, Ref, Result, Schema, SchemaIssue, Types } from "effect"
+import { Context, Effect, Layer, Ref, Result, Schema, SchemaIssue, Stream, Types } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import type { Agent } from "./agent.js"
 import { CodeModeCatalog } from "./codemode/catalog.js"
@@ -29,7 +30,7 @@ import {
   normalizeContent,
 } from "./tool/runtime.js"
 
-export class RegistrationError extends Schema.TaggedError<RegistrationError>()('Tool.RegistrationError', {
+export class RegistrationError extends Schema.TaggedError<RegistrationError>()("Tool.RegistrationError", {
   name: Schema.String,
   message: Schema.String,
 }) {}
@@ -60,7 +61,7 @@ type Data = {
   definitions: Map<string, ToolDefinition>
   namespaces: Map<string, Tool.Namespace>
   endTurn: Set<string>
-  errors: { kind: 'tool' | 'namespace'; name: string; namespace?: string; error: RegistrationError }[]
+  errors: { kind: "tool" | "namespace"; name: string; namespace?: string; error: RegistrationError }[]
 }
 
 export interface Policy {
@@ -76,6 +77,8 @@ export interface SnapshotOptions {
   readonly services?: Context.Context<CodeModeTool.Services>
   /** What `opencode://` fetch sends requests through; see the `opencode_api` flag. */
   readonly api?: Context.Context<CodeModeTool.Api>
+  /** With `codemode_agents`, what runs Code Mode's agent() and llm(). */
+  readonly agents?: Context.Context<CodeModeTool.Agents>
   readonly tools?: Policy
 }
 
@@ -97,10 +100,13 @@ export interface CheckInput {
   readonly policy: PermissionPolicy.Policy
   readonly limits: CodeMode.ExecutionLimits
   readonly services?: Context.Context<CodeModeTool.Services>
-  readonly context: Omit<Tool.Context, "id">
+  readonly context: Omit<Tool.Context, "id" | "tool">
 }
 
 /** A local execution result after hooks and content normalization. */
+/** A call's context before `tool.call` is bound to it. */
+type Call = Omit<Tool.Context, "tool">
+
 export interface NormalizedResult extends Tool.Result {
   readonly content: ReadonlyArray<Tool.Content>
 }
@@ -123,7 +129,7 @@ export interface Snapshot {
   }) => Effect.Effect<NormalizedResult, Tool.Error>
 }
 
-export class Service extends Context.Service<Service, Interface>()('@opencode/Tool') {}
+export class Service extends Context.Service<Service, Interface>()("@opencode/Tool") {}
 
 const layer = Layer.effect(
   Service,
@@ -133,37 +139,37 @@ const layer = Layer.effect(
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
 
-    type NormalizedItem = Tool.Content | 'decode' | 'size'
+    type NormalizedItem = Tool.Content | "decode" | "size"
     const normalizeImages = Effect.fnUntraced(function* (content: ReadonlyArray<Tool.Content>) {
       const normalized = yield* Effect.forEach(content, (item): Effect.Effect<NormalizedItem> => {
-        if (item.type !== 'file' || !item.mime.startsWith('image/')) return Effect.succeed(item)
+        if (item.type !== "file" || !item.mime.startsWith("image/")) return Effect.succeed(item)
         const base64 = /^data:[^,]*;base64,(.*)$/s.exec(item.uri)?.[1]
         if (base64 === undefined) return Effect.succeed(item)
         const resource = item.name ?? `${item.mime} tool output`
-        return image.normalize(resource, { uri: resource, content: base64, encoding: 'base64', mime: item.mime }).pipe(
+        return image.normalize(resource, { uri: resource, content: base64, encoding: "base64", mime: item.mime }).pipe(
           Effect.map((result) => ({
             ...item,
             uri: `data:${result.mime};base64,${result.content}`,
             mime: result.mime,
           })),
-          Effect.catchTag('Image.ResizerUnavailableError', () => Effect.succeed(item)),
-          Effect.catchTag('Image.DecodeError', () => Effect.succeed('decode' as const)),
-          Effect.catchTag('Image.SizeError', () => Effect.succeed('size' as const)),
+          Effect.catchTag("Image.ResizerUnavailableError", () => Effect.succeed(item)),
+          Effect.catchTag("Image.DecodeError", () => Effect.succeed("decode" as const)),
+          Effect.catchTag("Image.SizeError", () => Effect.succeed("size" as const)),
         )
       })
-      const note = (reason: 'decode' | 'size', text: string) => {
+      const note = (reason: "decode" | "size", text: string) => {
         const count = normalized.filter((item) => item === reason).length
         if (count === 0) return []
-        return [{ type: 'text' as const, text: `[${count} image${count === 1 ? '' : 's'} omitted: ${text}]` }]
+        return [{ type: "text" as const, text: `[${count} image${count === 1 ? "" : "s"} omitted: ${text}]` }]
       }
       return [
-        ...normalized.filter((item) => typeof item !== 'string'),
-        ...note('decode', 'could not be decoded.'),
-        ...note('size', 'could not be resized below the image size limit.'),
+        ...normalized.filter((item) => typeof item !== "string"),
+        ...note("decode", "could not be decoded."),
+        ...note("size", "could not be resized below the image size limit."),
       ]
     })
 
-    const beforeExecute = (name: string, info: Tool.Info | undefined, input: unknown, context: Tool.Context) =>
+    const beforeExecute = (name: string, info: Tool.Info | undefined, input: unknown, context: Call) =>
       hooks.trigger("tool", "execute.before", {
         tool: name,
         ...(info === undefined ? {} : { info }),
@@ -175,21 +181,22 @@ const layer = Layer.effect(
         input,
       })
 
-    const executeTool = Effect.fn('Tool.execute')(function* (
+    const executeTool = Effect.fn("Tool.execute")(function* (
       tool: Tool.Info,
       name: string,
       input: unknown,
-      context: Tool.Context,
+      context: Call,
+      reachable: ReadonlyMap<string, Tool.Info>,
     ) {
       yield* Effect.annotateCurrentSpan({
-        'gen_ai.tool.name': name,
-        'gen_ai.tool.call.id': context.id,
-        'session.id': context.sessionID,
-        'gen_ai.agent.name': context.agent,
+        "gen_ai.tool.name": name,
+        "gen_ai.tool.call.id": context.id,
+        "session.id": context.sessionID,
+        "gen_ai.agent.name": context.agent,
       })
-      const execution = yield* execute(tool, input, context).pipe(
+      const execution = yield* execute(tool, input, { ...context, tool: calls(reachable, context) }).pipe(
         Effect.map((value) => ({ value })),
-        Effect.catchTag('Tool.Error', (failure) => Effect.succeed({ failure })),
+        Effect.catchTag("Tool.Error", (failure) => Effect.succeed({ failure })),
       )
       const base = {
         tool: name,
@@ -201,18 +208,18 @@ const layer = Layer.effect(
         id: context.id,
         input,
       }
-      if ('failure' in execution) {
-        const afterEvent: PluginHooks.Domains['tool']['execute.after'] = {
+      if ("failure" in execution) {
+        const afterEvent: PluginHooks.Domains["tool"]["execute.after"] = {
           ...base,
-          status: 'error',
+          status: "error",
           error: execution.failure,
         }
-        yield* hooks.trigger('tool', 'execute.after', afterEvent)
+        yield* hooks.trigger("tool", "execute.after", afterEvent)
         return yield* afterEvent.error
       }
-      const afterEvent: PluginHooks.Domains['tool']['execute.after'] = {
+      const afterEvent: PluginHooks.Domains["tool"]["execute.after"] = {
         ...base,
-        status: 'completed',
+        status: "completed",
         result: {
           ...(execution.value.output === undefined ? {} : { output: execution.value.output }),
           content: execution.value.content,
@@ -220,7 +227,7 @@ const layer = Layer.effect(
           ...(execution.value.endTurn === undefined ? {} : { endTurn: execution.value.endTurn }),
         },
       }
-      yield* hooks.trigger('tool', 'execute.after', afterEvent)
+      yield* hooks.trigger("tool", "execute.after", afterEvent)
       const afterContent = yield* normalizeImages(normalizeContent(afterEvent.result.content, afterEvent.result.output))
       const endTurn = afterEvent.result.endTurn === true || state.get().endTurn.has(name)
       return {
@@ -237,12 +244,34 @@ const layer = Layer.effect(
       tool: Tool.Info,
       name: string,
       input: unknown,
-      context: Tool.Context,
+      context: Call,
+      reachable: ReadonlyMap<string, Tool.Info> = tools,
     ) {
       const event = yield* beforeExecute(name, tool, input, context)
       const selected = event.tool === name ? tool : tools.get(event.tool)
       if (!selected) return yield* new Tool.Error({ message: `Tool is not available for this request: ${event.tool}` })
-      return yield* executeTool(selected, event.tool, event.input, context)
+      return yield* executeTool(selected, event.tool, event.input, context, reachable)
+    })
+
+    // `tool.call` for a call: runs another of the tools it may reach as a nested call, whose permission requests show
+    // on the call the model made.
+    const calls = (tools: ReadonlyMap<string, Tool.Info>, parent: Call): Tool.Calls => ({
+      call: (name, input) =>
+        Effect.gen(function* () {
+          const found = CodeModeTool.find({ tools }, name)
+          if (!found) return yield* new Tool.Error({ message: `No tool named "${name}" is available to this call.` })
+          const id = Tool.CallID.make(`call_${Identifier.ascending()}`)
+          yield* permission.nested(id, parent.id)
+          // The call the transcript shows, which tools such as shell record their work under, as in Code Mode.
+          const outer = (yield* CodeModeTool.Parent) ?? parent.id
+          return yield* run(tools, found.registration, found.id, input, {
+            ...parent,
+            id,
+            // Progress belongs to the outer call, and a stop is its to handle.
+            progress: () => Effect.void,
+            cancel: undefined,
+          }).pipe(Effect.provideService(CodeModeTool.Parent, outer))
+        }).pipe(Effect.scoped),
     })
 
     type CachedCatalog = {
@@ -253,7 +282,7 @@ const layer = Layer.effect(
     let catalogData: Data | undefined
     const catalogs = new Map<string, CachedCatalog>()
     const state = State.create<Data, Editor>({
-      name: 'tool',
+      name: "tool",
       initial: () => ({
         tools: new Map(),
         definitions: new Map(),
@@ -267,7 +296,7 @@ const layer = Layer.effect(
         namespace: (namespace) => {
           const error = namespaceError(namespace.name)
           if (error) {
-            editor.errors.push({ kind: 'namespace', name: namespace.name, namespace: namespace.name, error })
+            editor.errors.push({ kind: "namespace", name: namespace.name, namespace: namespace.name, error })
             return
           }
           editor.namespaces.set(namespace.name, { ...namespace })
@@ -315,6 +344,11 @@ const layer = Layer.effect(
       },
     })
 
+    yield* flags.changes().pipe(
+      Stream.runForEach(() => state.reload()),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+
     return Service.of({
       transform: state.transform,
       reload: state.reload,
@@ -333,15 +367,15 @@ const layer = Layer.effect(
           }
           const hidden = options?.tools?.hidden
           const keepDirect = options?.tools?.direct
-          const active = new Map<string, Tool.Info>()
+          // Every tool this request may execute, directly, inside Code Mode, or by name while unadvertised.
+          const executable = new Map<string, Tool.Info>()
           const unadvertised = new Set<string>()
           const direct = new Map<string, Tool.Info>()
           const codemodeEntries: Array<[string, Tool.Info]> = []
           for (const [name, tool] of data.tools) {
             if (hidden?.has(name)) continue
             if (PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
-            active.set(name, tool)
-            // Hidden tools stay executable but are never advertised to the model.
+            executable.set(name, tool)
             if (tool.options?.hidden === true) {
               unadvertised.add(name)
               continue
@@ -352,6 +386,8 @@ const layer = Layer.effect(
             }
             direct.set(name, tool)
           }
+          // Every tool this request may execute, which a call's `tool.call` may reach, including unadvertised ones.
+          const reachable = new Map(executable)
           const codemode = !codeModeEnabled
             ? undefined
             : (() => {
@@ -371,10 +407,11 @@ const layer = Layer.effect(
                 }
                 const tool = CodeModeTool.create(
                   inventory,
-                  (name, item, input, context) => run(inventory.tools, item, name, input, context),
+                  (name, item, input, context) => run(inventory.tools, item, name, input, context, reachable),
                   permission,
                   full ? options.services : undefined,
                   options?.api,
+                  options?.agents,
                 )
                 const entry = cached ?? {
                   inventory,
@@ -399,8 +436,8 @@ const layer = Layer.effect(
                 .map(([name]) => data.definitions.get(name)!),
               ...(codemode ? [codemode.definition] : []),
             ],
-            execute: Effect.fnUntraced(function* (input: Parameters<Snapshot['execute']>[0]) {
-              const context: Tool.Context = {
+            execute: Effect.fnUntraced(function* (input: Parameters<Snapshot["execute"]>[0]) {
+              const call: Call = {
                 sessionID: input.sessionID,
                 agent: input.agent,
                 messageID: input.messageID,
@@ -408,9 +445,10 @@ const layer = Layer.effect(
                 progress: input.progress ?? (() => Effect.void),
                 cancel: input.cancel,
               }
+              const context: Tool.Context = { ...call, tool: calls(reachable, call) }
               const initialName = input.definitions?.get(input.call.name)?.name ?? input.call.name
               const initial =
-                initialName === "execute" && codemode ? codemode.tool : (direct.get(initialName) ?? active.get(initialName))
+                initialName === "execute" && codemode ? codemode.tool : (direct.get(initialName) ?? executable.get(initialName))
               const event = yield* beforeExecute(input.call.name, initial, input.call.input, context)
               const requested = input.definitions?.get(event.tool)
               // Preserve session context removal and alias resolution, now after the repair hook.
@@ -430,15 +468,15 @@ const layer = Layer.effect(
                 // Like an execute program, it moves to the background when it runs long.
                 const run = (ctx: Tool.Context) =>
                   found
-                    ? executeTool(found.registration, found.id, event.input, { ...ctx, codemode: true })
-                    : executeTool(codemode.tool, name, event.input, ctx)
+                    ? executeTool(found.registration, found.id, event.input, { ...ctx, codemode: true }, reachable)
+                    : executeTool(codemode.tool, name, event.input, ctx, reachable)
                 const background = yield* CodeModeJob.Current
                 return yield* background
                   ? background(context, run, full && !found ? executeOptions(event.input) : undefined)
                   : run(context)
               }
-              const tool = direct.get(name) ?? active.get(name)
-              if (tool) return yield* executeTool(tool, name, event.input, context)
+              const tool = direct.get(name) ?? executable.get(name)
+              if (tool) return yield* executeTool(tool, name, event.input, context, reachable)
               return yield* new Tool.Error({
                 message: `No tool named "${name}" is currently available. Please use a tool from the available tool list.`,
               })
@@ -450,7 +488,7 @@ const layer = Layer.effect(
         if (PermissionPolicy.isActionDenied(input.policy, "execute")) {
           return {
             ok: false,
-            error: { kind: 'ExecutionFailure', message: 'Code Mode is disabled for this agent' },
+            error: { kind: "ExecutionFailure", message: "Code Mode is disabled for this agent" },
             toolCalls: [],
           } satisfies CodeMode.Result
         }
@@ -466,14 +504,17 @@ const layer = Layer.effect(
           { tools, namespaces: data.namespaces, definitions: data.definitions },
           {
             ...input,
-            context: { ...input.context, id: Tool.CallID.make(`call_${input.context.messageID}_execute`) },
+            context: (() => {
+              const call = { ...input.context, id: Tool.CallID.make(`call_${input.context.messageID}_execute`) }
+              return { ...call, tool: calls(tools, call) }
+            })(),
             permission,
             services: full ? input.services : undefined,
           },
           (name, tool, toolInput) =>
             Effect.gen(function* () {
               const index = yield* Ref.getAndUpdate(callSeq, (value) => value + 1)
-              const context: Tool.Context = {
+              const context: Call = {
                 ...input.context,
                 id: Tool.CallID.make(`call_${input.context.messageID}_${index}`),
                 codemode: true,
@@ -503,7 +544,7 @@ function commit(editor: Data, id: string, input: RegisteredTool) {
   const registered = register(id, tool)
   if (Result.isFailure(registered)) {
     editor.errors.push({
-      kind: 'tool',
+      kind: "tool",
       name: tool.name,
       namespace: tool.options?.namespace,
       error: registered.failure,
@@ -581,7 +622,7 @@ function register(id: string, tool: Tool.Info): Result.Result<ToolDefinition, Re
 }
 
 function namespaceError(name: string) {
-  if (name.split('.').every((segment) => /^[A-Za-z0-9_-]+$/.test(segment))) return
+  if (name.split(".").every((segment) => /^[A-Za-z0-9_-]+$/.test(segment))) return
   return new RegistrationError({ name, message: `Invalid tool namespace: ${JSON.stringify(name)}` })
 }
 
