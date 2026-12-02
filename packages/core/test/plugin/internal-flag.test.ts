@@ -104,7 +104,7 @@ describe("PluginInternal flags", () => {
         Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory.path) }))),
       )
 
-      expect(registered).toContain("opencode_artifact_create")
+      expect(registered).toContain("machine_list")
       expect(registered).toContain("shell")
       expect(registered).not.toContain(TodoTool.name)
       expect(direct).not.toContain("shell")
