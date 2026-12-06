@@ -215,6 +215,7 @@ GITHUB_ACTIONS=false bun turbo test --concurrency=2 \
 ```
 
 - Do not run the Playwright suites (`test:e2e`, `test:e2e:built`, `test:components`) or the TUI tests.
+- The pre-push hook skips `lint:changed`, which only covers GUI packages; it still runs `bun run check`.
 - A change that touches one of the skipped packages must still typecheck through `bun run check`, but does not need that package's runtime tests.
 
 ## Testing
