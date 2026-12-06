@@ -194,7 +194,11 @@ it.effect("ends the turn on a truncated response when a tool declares endTurn", 
       .values({ id: sessionID, project_id: Project.ID.global, slug: "step", directory: "/project", version: "test" })
       .run()
     const model = SessionRunnerModel.resolved(
-      LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+      LanguageModel.make({
+        id: "test-model",
+        provider: "test",
+        api: OpenAIChat.api.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+      }),
       {
         capabilities: { tools: true, input: ["text"], output: ["text"] },
         limit: { context: 100_000, output: 1_000 },
@@ -203,8 +207,8 @@ it.effect("ends the turn on a truncated response when a tool declares endTurn", 
     )
     yield* llm.push(
       TestLLM.complete(
-        { reason: { normalized: "length" }, usage: { inputTokens: 1, outputTokens: 1 } },
-        LLMEvent.toolCall({ id: "call-end-turn", name: "ask_project", input: {} }),
+        { reason: "length", usage: { inputTokens: 1, outputTokens: 1, nonCachedInputTokens: 1, cost: 0 } },
+        StreamEvent.toolCall({ id: "call-end-turn", name: "ask_project", input: {} }),
       ),
     )
     const result = yield* steps
@@ -223,6 +227,7 @@ it.effect("ends the turn on a truncated response when a tool declares endTurn", 
         retry: () => Effect.succeed({ retry: false }),
         recoverContinuation: true,
         recoverOverflow: Effect.succeed(false),
+        recoverSignature: Effect.succeed(false),
       })
       .pipe(Effect.exit)
     expect(Exit.isSuccess(result)).toBe(true)
@@ -255,7 +260,11 @@ it.effect("ends the turn when one of several tools declares endTurn", () =>
       .values({ id: sessionID, project_id: Project.ID.global, slug: "step", directory: "/project", version: "test" })
       .run()
     const model = SessionRunnerModel.resolved(
-      LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+      LanguageModel.make({
+        id: "test-model",
+        provider: "test",
+        api: OpenAIChat.api.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+      }),
       {
         capabilities: { tools: true, input: ["text"], output: ["text"] },
         limit: { context: 100_000, output: 1_000 },
@@ -264,9 +273,9 @@ it.effect("ends the turn when one of several tools declares endTurn", () =>
     )
     yield* llm.push(
       TestLLM.complete(
-        { reason: { normalized: "stop" }, usage: { inputTokens: 1, outputTokens: 1 } },
-        LLMEvent.toolCall({ id: "call-read", name: "read", input: {} }),
-        LLMEvent.toolCall({ id: "call-ask", name: "ask_project", input: {} }),
+        { reason: "stop", usage: { inputTokens: 1, outputTokens: 1, nonCachedInputTokens: 1, cost: 0 } },
+        StreamEvent.toolCall({ id: "call-read", name: "read", input: {} }),
+        StreamEvent.toolCall({ id: "call-ask", name: "ask_project", input: {} }),
       ),
     )
     const result = yield* steps
@@ -290,6 +299,7 @@ it.effect("ends the turn when one of several tools declares endTurn", () =>
         retry: () => Effect.succeed({ retry: false }),
         recoverContinuation: true,
         recoverOverflow: Effect.succeed(false),
+        recoverSignature: Effect.succeed(false),
       })
       .pipe(Effect.exit)
     expect(Exit.isSuccess(result)).toBe(true)

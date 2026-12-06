@@ -9,6 +9,12 @@ import { pluginsLoaded } from "./fixture/routes"
 it.live("integration policy filters /connect and blocks denied integrations and providers", () =>
   Effect.gen(function* () {
     const tmp = yield* tmpdirScoped("opencode-integration-policy-")
+    // Bun's fetch waits out the OS timeout on an unlistened port here, so an unreachable URL would stall the
+    // OAuth discovery instead of failing fast; serve 404s from a real socket instead.
+    const mcpServer = yield* Effect.acquireRelease(
+      Effect.sync(() => Bun.serve({ port: 0, fetch: () => new Response("Not Found", { status: 404 }) })),
+      (server) => Effect.sync(() => server.stop(true)),
+    )
     const context = yield* Layer.build(
       createRoutes({
         password: "secret",
@@ -27,7 +33,7 @@ it.live("integration policy filters /connect and blocks denied integrations and 
                 models: { chat: {} },
               },
             },
-            mcp: { servers: { wiki: { type: "remote", url: "http://127.0.0.1:9/mcp" } } },
+            mcp: { servers: { wiki: { type: "remote", url: `http://127.0.0.1:${mcpServer.port}/mcp` } } },
             policies: [
               { action: "integration.connect", resource: "*", effect: "deny" },
               { action: "integration.connect", resource: "opencode", effect: "allow" },

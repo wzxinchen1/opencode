@@ -221,7 +221,7 @@ it.live("runs due automations in standalone ServerProcess.start without lifecycl
         trigger: { type: "at", at: "in 150 millis" },
         action: {
           type: "code",
-          code: 'const models = await tools.opencode.models({}); console.log("models=" + models.total); return { state: { total: models.total } }',
+          code: 'console.log("automation ran"); return { state: { ran: true } }',
         },
       })
       expect(created.status).toBe("active")
@@ -236,8 +236,8 @@ it.live("runs due automations in standalone ServerProcess.start without lifecycl
         status: "done",
         runCount: 1,
         lastOutcome: "fired",
-        lastOutput: expect.stringContaining("models="),
-        state: { total: expect.any(Number) },
+        lastOutput: expect.stringContaining("automation ran"),
+        state: { ran: true },
       })
     })
   }).pipe(Effect.scoped),

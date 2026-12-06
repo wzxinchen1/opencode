@@ -154,7 +154,7 @@ test("local tool success serializes media base64 once through canonical content"
 
 test("a tool result that ends the turn blocks continuation", async () => {
   const ends = capture()
-  await Effect.runPromise(ends.publisher.publish(LLMEvent.toolCall({ id: "call-ask", name: "ask_project", input: {} })))
+  await Effect.runPromise(ends.publisher.publish(StreamEvent.toolCall({ id: "call-ask", name: "ask_project", input: {} })))
   expect(ends.publisher.record().needsContinuation).toBe(true)
   await Effect.runPromise(
     ends.publisher.toolExecution("call-ask", "ask_project", {
@@ -165,7 +165,7 @@ test("a tool result that ends the turn blocks continuation", async () => {
   expect(ends.publisher.record()).toMatchObject({ endTurn: true, needsContinuation: false })
 
   const ordinary = capture()
-  await Effect.runPromise(ordinary.publisher.publish(LLMEvent.toolCall({ id: "call-read", name: "read", input: {} })))
+  await Effect.runPromise(ordinary.publisher.publish(StreamEvent.toolCall({ id: "call-read", name: "read", input: {} })))
   await Effect.runPromise(
     ordinary.publisher.toolExecution("call-read", "read", { content: [{ type: "text", text: "text" }] }),
   )
@@ -174,8 +174,8 @@ test("a tool result that ends the turn blocks continuation", async () => {
 
 test("an ending tool result owns the step even beside another settled call", async () => {
   const { publisher } = capture()
-  await Effect.runPromise(publisher.publish(LLMEvent.toolCall({ id: "call-read", name: "read", input: {} })))
-  await Effect.runPromise(publisher.publish(LLMEvent.toolCall({ id: "call-ask", name: "ask_project", input: {} })))
+  await Effect.runPromise(publisher.publish(StreamEvent.toolCall({ id: "call-read", name: "read", input: {} })))
+  await Effect.runPromise(publisher.publish(StreamEvent.toolCall({ id: "call-ask", name: "ask_project", input: {} })))
   await Effect.runPromise(publisher.toolExecution("call-read", "read", { content: [{ type: "text", text: "text" }] }))
   expect(publisher.record().needsContinuation).toBe(true)
   await Effect.runPromise(
