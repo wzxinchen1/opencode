@@ -169,9 +169,10 @@ const quirks: ReadonlyArray<{
         : undefined,
     check: (place) =>
       Effect.gen(function* () {
+        // Remote tools carry `remote: true` so this fork can hide them from the advertised list.
         expect((yield* place.mcp.tools()).map(({ server: _, ...tool }) => tool)).toEqual([
-          { name: "bad-fields", inputSchema: { type: "object" } },
-          { name: "bad-required", inputSchema: { type: "object" } },
+          { name: "bad-fields", inputSchema: { type: "object" }, remote: true },
+          { name: "bad-required", inputSchema: { type: "object" }, remote: true },
           {
             name: "full",
             title: "Full",
@@ -179,6 +180,7 @@ const quirks: ReadonlyArray<{
             outputSchema: { anyOf: [{ type: "object" }, { type: "string" }] },
             annotations: { readOnlyHint: true },
             _meta: { "example/key": 1 },
+            remote: true,
           },
         ])
       }),

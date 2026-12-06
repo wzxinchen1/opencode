@@ -686,6 +686,9 @@ const layer = Layer.effect(
             executable.set(name, tool)
             if (tool.options?.hidden === true) {
               unadvertised.add(name)
+              // Still reachable inside Code Mode, so a hidden tool stays executable without being advertised.
+              if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name))
+                codemodeEntries.push([name, tool])
               continue
             }
             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {
