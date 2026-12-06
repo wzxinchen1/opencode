@@ -56,7 +56,13 @@ export const layer = Layer.effect(
                 name: tool.name,
                 options: {
                   namespace: namespace(tool.server),
-                  codemode: tool.codemode !== false,
+                  // MCP only defines idempotentHint for tools that write; a read-only tool is safe to repeat too.
+                  codemode:
+                    tool.codemode === false
+                      ? false
+                      : tool.annotations?.readOnlyHint === true || tool.annotations?.idempotentHint === true
+                        ? { idempotent: true }
+                        : true,
                   hidden: tool.remote === true,
                 },
                 description: tool.description ?? "",
