@@ -198,6 +198,25 @@ const table = sqliteTable("session", {
 
 - Do not run `mcp-infra/format` in this repository. It applies a personal global prettier setup that does not match this project's style; keep the formatting of the code you touch and let the project's own tooling decide the rest.
 
+## Verification Scope (this fork)
+
+This fork runs the headless server and its HTTP API only. The TUI, desktop app and other GUI surfaces are not used here, so verification stops at the server/API boundary:
+
+- Run `bun run check` as usual; lint and type checking stay repo-wide.
+- Run unit tests for every package except the GUI/TUI ones:
+
+```sh
+GITHUB_ACTIONS=false bun turbo test --concurrency=2 \
+  --filter='!@opencode/app' --filter='!@opencode/desktop' \
+  --filter='!@opencode/gui-plugins' --filter='!@opencode/session-ui' \
+  --filter='!@opencode/ui' --filter='!@opencode/lab' \
+  --filter='!@opencode/tui' --filter='!@opencode/plugin-browser' \
+  --filter='!@opencode/plugin-figma' --filter='!@opencode/site'
+```
+
+- Do not run the Playwright suites (`test:e2e`, `test:e2e:built`, `test:components`) or the TUI tests.
+- A change that touches one of the skipped packages must still typecheck through `bun run check`, but does not need that package's runtime tests.
+
 ## Testing
 
 - Avoid mocks as much as possible, you shouldn't be using globalThis.\* at all unless it's the only option.
