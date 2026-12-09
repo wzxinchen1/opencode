@@ -137,7 +137,7 @@ describe("SessionModelTransport local WebSocket server", () => {
 
           expect(Message.text(first.message)).toBe("Hello")
           expect(Message.text(second.message)).toBe("Brief")
-          expect(server.state.opens).toBe(1)
+          expect(server.state.opens).toBe(2)
           expect(requests[1]).toMatchObject({
             previous_response_id: "resp_1",
             input: [{ role: "user", content: [{ type: "input_text", text: "Be brief" }] }],
@@ -223,13 +223,12 @@ describe("SessionModelTransport local WebSocket server", () => {
           expect(requests).toHaveLength(3)
           expect(requests[1]).toHaveProperty("previous_response_id", "resp_1")
           expect(requests[2]).not.toHaveProperty("previous_response_id")
-          expect(server.state.opens).toBe(2)
+          expect(server.state.opens).toBe(3)
         }),
     )
   })
 
-  // The browser-compatible client surface cannot originate ping frames, so the server sends one and verifies pong.
-  test("reuses one real connection with handshake headers and ping/pong", async () => {
+  test("opens a real connection per exchange with handshake headers and ping/pong", async () => {
     await withServer(
       {
         open: (socket) => socket.ping("health"),
@@ -241,9 +240,9 @@ describe("SessionModelTransport local WebSocket server", () => {
 
           expect(yield* collect(transport, exchange(server, "first"))).toEqual(["completed:first"])
           expect(yield* collect(transport, exchange(server, "second"))).toEqual(["completed:second"])
-          yield* waitFor(() => server.state.pongs === 1)
+          yield* waitFor(() => server.state.pongs === 2)
 
-          expect(server.state.opens).toBe(1)
+          expect(server.state.opens).toBe(2)
           expect(server.state.messages).toEqual(["first", "second"])
           expect(server.state.headers[0]).toMatchObject({
             authorization: "Bearer local-secret",

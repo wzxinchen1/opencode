@@ -5,7 +5,7 @@ import { RequestExecutor, WebSocketTransport } from "@opencode/ai/internal"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { WebSocketConstructor } from "@opencode/core/effect/websocket-constructor"
 import { Session } from "@opencode/schema/session"
-import { Effect, Latch, Layer, Schema } from "effect"
+import { Deferred, Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Socket } from "effect/socket"
 import { testEffect } from "./lib/effect"
@@ -18,7 +18,7 @@ for (const recovery of ["reconnect", "http-fallback", "ambiguous-send"] as const
     () =>
       Effect.gen(function* () {
         const constructor = yield* Socket.WebSocketConstructor
-        const closed = yield* Latch.make()
+        const closed = yield* Deferred.make<void>()
         const sockets: Bun.ServerWebSocket<{ id: number }>[] = []
         const websocket: Array<{ connection: number; body: Record<string, unknown> }> = []
         const http: Record<string, unknown>[] = []
@@ -75,7 +75,7 @@ for (const recovery of ["reconnect", "http-fallback", "ambiguous-send"] as const
               Effect.provideService(Socket.WebSocketConstructor, constructor),
               Effect.map((connection) => ({
                 ...connection,
-                close: connection.close.pipe(Effect.andThen(closed.open)),
+                close: connection.close.pipe(Effect.andThen(Deferred.succeed(closed, undefined)), Effect.asVoid),
               })),
             ),
         })
@@ -91,7 +91,7 @@ for (const recovery of ["reconnect", "http-fallback", "ambiguous-send"] as const
           const compacted = yield* ai.generate(first, options)
           const second = { ...first, messages: [...first.messages, compacted.message, Message.user("second")] }
           yield* ai.generate(second, options)
-          expect(sockets).toHaveLength(1)
+          expect(sockets).toHaveLength(2)
           expect(websocket[1]?.body).toMatchObject({
             store: false,
             previous_response_id: "resp_1",
@@ -106,24 +106,31 @@ for (const recovery of ["reconnect", "http-fallback", "ambiguous-send"] as const
             state.rejectUpgrade = true
           } else {
             state.rejectUpgrade = recovery === "http-fallback"
-            sockets[0]?.close(1011, "fixture idle disconnect")
           }
           // The transport signals this only after discarding the failed physical connection.
-          yield* closed.await
+          yield* Deferred.await(closed)
           yield* ai.generate(third, options)
           const body = recovery === "reconnect" ? websocket.at(-1)?.body : http[0]
-          expect(body).not.toHaveProperty("previous_response_id")
-          expect(body).toMatchObject({
-            store: false,
-            input: [
-              { role: "user", content: [{ type: "input_text", text: "first" }] },
-              checkpoint,
-              { role: "user", content: [{ type: "input_text", text: "second" }] },
-              { role: "user", content: [{ type: "input_text", text: "third" }] },
-            ],
-          })
+          if (recovery === "reconnect") {
+            expect(body).toMatchObject({
+              store: false,
+              previous_response_id: "resp_2",
+              input: [{ role: "user", content: [{ type: "input_text", text: "third" }] }],
+            })
+          } else {
+            expect(body).not.toHaveProperty("previous_response_id")
+            expect(body).toMatchObject({
+              store: false,
+              input: [
+                { role: "user", content: [{ type: "input_text", text: "first" }] },
+                checkpoint,
+                { role: "user", content: [{ type: "input_text", text: "second" }] },
+                { role: "user", content: [{ type: "input_text", text: "third" }] },
+              ],
+            })
+          }
           expect(http).toHaveLength(recovery === "reconnect" ? 0 : 1)
-          expect(sockets).toHaveLength(recovery === "reconnect" ? 2 : 1)
+          expect(sockets).toHaveLength(recovery === "http-fallback" ? 2 : 3)
         }).pipe(Effect.provide(Layer.merge(transport, client)))
       }),
     10000,

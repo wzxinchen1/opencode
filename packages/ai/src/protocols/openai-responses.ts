@@ -21,7 +21,6 @@ import { OpenAIFreeform } from "./openai-freeform.js"
 const ADAPTER = "openai-responses"
 const NAME = "OpenAI Responses"
 const WEBSOCKET_PROTOCOL_HEADER = "responses_websockets=2026-02-06"
-const WEBSOCKET_ROTATE_AFTER_MS = 55 * 60 * 1000
 export const DEFAULT_BASE_URL = "https://api.openai.com/v1"
 export const PATH = OpenResponses.PATH
 
@@ -415,7 +414,6 @@ export const channelTransport = OpenResponsesChannel.transport<OpenAIResponsesBo
 export const transport = channelTransport({
   id: ADAPTER,
   name: NAME,
-  rotateAfterMs: WEBSOCKET_ROTATE_AFTER_MS,
   headers: (headers) => Headers.set(headers, "openai-beta", headers["openai-beta"] ?? WEBSOCKET_PROTOCOL_HEADER),
 })
 

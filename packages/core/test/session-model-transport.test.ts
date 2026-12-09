@@ -26,13 +26,11 @@ const exchange = (
   input: {
     readonly headers?: Record<string, string>
     readonly fallback?: () => Stream.Stream<string, AIError>
-    readonly rotateAfterMs?: number
   } = {},
 ): WebSocketChannelExchange => ({
   connect: {
     url: "wss://provider.test/responses",
     headers: Headers.fromInput(input.headers),
-    rotateAfterMs: input.rotateAfterMs,
   },
   fallback: input.fallback ?? (() => Stream.make(`fallback:${id}`)),
   driver: {
@@ -132,16 +130,18 @@ describe("SessionModelTransport", () => {
   })
 
   test("commits checkpoints only after successful outer completion", async () => {
-    const messages = queue<string | Uint8Array, AIError>()
     const checkpoints: Array<unknown> = []
     const candidate = { protocol: "test", value: { response: "one" } }
     const connector: WebSocketConnector = {
       open: () =>
-        Effect.succeed({
-          sendText: (message) =>
-            Effect.sync(() => Queue.offerUnsafe(messages, `completed:${message}`)).pipe(Effect.asVoid),
-          messages: Stream.fromQueue(messages),
-          close: Queue.shutdown(messages).pipe(Effect.asVoid),
+        Effect.gen(function* () {
+          const messages = yield* Queue.unbounded<string | Uint8Array, AIError>()
+          return {
+            sendText: (message) =>
+              Effect.sync(() => Queue.offerUnsafe(messages, `completed:${message}`)).pipe(Effect.asVoid),
+            messages: Stream.fromQueue(messages),
+            close: Queue.shutdown(messages).pipe(Effect.asVoid),
+          }
         }),
     }
     const item = (id: string): WebSocketChannelExchange => ({
@@ -170,7 +170,7 @@ describe("SessionModelTransport", () => {
     )
   })
 
-  test("selects the connection from the handshake and reopens when it changes", async () => {
+  test("applies the handshake to every new connection", async () => {
     const fixture = automatic()
     const tokens = ["one", "one", "two"]
     await run(
@@ -188,10 +188,13 @@ describe("SessionModelTransport", () => {
         yield* collect(executor, exchange("second", { headers: { "api-key": "k" } }))
         yield* collect(executor, exchange("third", { headers: { "api-key": "k" } }))
 
-        // Same minted token reuses the socket; a rotated token changes the affinity key and reopens it.
-        expect(fixture.connections).toHaveLength(2)
-        expect(fixture.connections.map((item) => item.headers.authorization)).toEqual(["Bearer one", "Bearer two"])
-        expect(fixture.connections.map((item) => item.sent)).toEqual([["first", "second"], ["third"]])
+        expect(fixture.connections).toHaveLength(3)
+        expect(fixture.connections.map((item) => item.headers.authorization)).toEqual([
+          "Bearer one",
+          "Bearer one",
+          "Bearer two",
+        ])
+        expect(fixture.connections.map((item) => item.sent)).toEqual([["first"], ["second"], ["third"]])
       }),
     )
   })
@@ -226,7 +229,7 @@ describe("SessionModelTransport", () => {
     )
   })
 
-  test("does not carry a checkpoint across physical connection rotation", async () => {
+  test("carries a checkpoint onto the next exchange's connection", async () => {
     const fixture = automatic()
     const checkpoints: Array<unknown> = []
     const candidate = { protocol: "test", value: { response: "one" } }
@@ -250,8 +253,9 @@ describe("SessionModelTransport", () => {
         yield* collectComplete(executor, item("first", "one"))
         yield* collect(executor, item("second", "two"))
 
-        expect(checkpoints).toEqual([undefined, undefined])
+        expect(checkpoints).toEqual([undefined, candidate])
         expect(fixture.connections).toHaveLength(2)
+        expect(fixture.connections.map((item) => item.headers.authorization)).toEqual(["one", "two"])
       }),
     )
   })
@@ -298,14 +302,13 @@ describe("SessionModelTransport", () => {
         yield* collect(executor, item("retry"))
 
         expect(checkpoints).toEqual([undefined, candidate, undefined])
-        // Error frames end the connection on some backends, so the full retry uses a fresh one.
-        expect(fixture.connections).toHaveLength(2)
-        expect(fixture.connections[0]?.closed).toBe(1)
+        expect(fixture.connections).toHaveLength(3)
+        expect(fixture.connections.map((item) => item.closed)).toEqual([1, 1, 1])
       }),
     )
   })
 
-  test("rotates after the provider rejects the connection generation", async () => {
+  test("closes the rejected exchange's connection so the retry reconnects", async () => {
     const fixture = automatic()
     const rejected: WebSocketChannelExchange = {
       ...exchange("rejected"),
@@ -338,7 +341,7 @@ describe("SessionModelTransport", () => {
         yield* collect(executor, exchange("retry"))
 
         expect(fixture.connections).toHaveLength(2)
-        expect(fixture.connections[0]?.closed).toBe(1)
+        expect(fixture.connections.map((item) => item.closed)).toEqual([1, 1])
       }),
     )
   })
@@ -367,12 +370,12 @@ describe("SessionModelTransport", () => {
         expect(yield* collect(executor, exchange("next"))).toEqual(["completed:next"])
 
         expect(fixture.connections).toHaveLength(2)
-        expect(fixture.connections[0]?.closed).toBe(1)
+        expect(fixture.connections.map((item) => item.closed)).toEqual([1, 1])
       }),
     )
   })
 
-  test("reuses one physical connection for sequential Session calls", async () => {
+  test("opens one physical connection per Session call", async () => {
     const fixture = automatic()
 
     await run(
@@ -381,8 +384,9 @@ describe("SessionModelTransport", () => {
         const transport = yield* SessionModelTransport.Service
         expect(yield* collect(transport.bind(session), exchange("first"))).toEqual(["completed:first"])
         expect(yield* collect(transport.bind(session), exchange("second"))).toEqual(["completed:second"])
-        expect(fixture.connections).toHaveLength(1)
-        expect(fixture.connections[0]?.sent).toEqual(["first", "second"])
+        expect(fixture.connections).toHaveLength(2)
+        expect(fixture.connections.map((item) => item.sent)).toEqual([["first"], ["second"]])
+        expect(fixture.connections.map((item) => item.closed)).toEqual([1, 1])
       }),
     )
   })
@@ -390,22 +394,24 @@ describe("SessionModelTransport", () => {
   test("serializes concurrent calls for one Session", async () => {
     const started = Deferred.makeUnsafe<void>()
     const release = Deferred.makeUnsafe<void>()
-    const messages = queue<string | Uint8Array, AIError>()
     const sent: string[] = []
     const connector: WebSocketConnector = {
       open: () =>
-        Effect.succeed({
-          sendText: (message) =>
-            Effect.gen(function* () {
-              sent.push(message)
-              if (message === "first") {
-                yield* Deferred.succeed(started, undefined)
-                yield* Deferred.await(release)
-              }
-              Queue.offerUnsafe(messages, `completed:${message}`)
-            }),
-          messages: Stream.fromQueue(messages),
-          close: Queue.shutdown(messages).pipe(Effect.asVoid),
+        Effect.gen(function* () {
+          const messages = yield* Queue.unbounded<string | Uint8Array, AIError>()
+          return {
+            sendText: (message) =>
+              Effect.gen(function* () {
+                sent.push(message)
+                if (message === "first") {
+                  yield* Deferred.succeed(started, undefined)
+                  yield* Deferred.await(release)
+                }
+                Queue.offerUnsafe(messages, `completed:${message}`)
+              }),
+            messages: Stream.fromQueue(messages),
+            close: Queue.shutdown(messages).pipe(Effect.asVoid),
+          }
         }),
     }
 
@@ -731,7 +737,7 @@ describe("SessionModelTransport", () => {
     )
   })
 
-  test("falls back when connection setup fails and keeps the Session on HTTP", async () => {
+  test("falls back per exchange and pins the Session to HTTP after repeated connect failures", async () => {
     let attempts = 0
     let fallbacks = 0
     const connector: WebSocketConnector = {
@@ -753,9 +759,9 @@ describe("SessionModelTransport", () => {
           })
         expect(yield* collect(executor, item("first"))).toEqual(["http"])
         expect(yield* collect(executor, item("second"))).toEqual(["http"])
-        // One failed upgrade per Session, not one per step.
-        expect(attempts).toBe(1)
-        expect(fallbacks).toBe(2)
+        expect(yield* collect(executor, item("third"))).toEqual(["http"])
+        expect(attempts).toBe(2)
+        expect(fallbacks).toBe(3)
       }),
     )
   })
@@ -923,57 +929,19 @@ describe("SessionModelTransport", () => {
     })
   }
 
-  test("rotates when refreshed authorization changes handshake affinity", async () => {
+  test("closes the connection when its exchange ends", async () => {
     const fixture = automatic()
 
     await run(
       fixture.connector,
       Effect.gen(function* () {
         const transport = yield* SessionModelTransport.Service
-        const executor = transport.bind(session)
-        yield* collect(executor, exchange("first", { headers: { authorization: "one" } }))
-        yield* collect(executor, exchange("second", { headers: { authorization: "one" } }))
-        yield* collect(executor, exchange("third", { headers: { authorization: "two" } }))
-        expect(fixture.connections).toHaveLength(2)
+        yield* collect(transport.bind(session), exchange("first"))
+        expect(fixture.connections).toHaveLength(1)
         expect(fixture.connections[0]?.closed).toBe(1)
-        expect(fixture.connections.map((item) => item.headers.authorization)).toEqual(["one", "two"])
-      }),
-    )
-  })
-
-  test("rotates when the connection exceeds its requested age limit", async () => {
-    const fixture = automatic()
-
-    await run(
-      fixture.connector,
-      Effect.gen(function* () {
-        const transport = yield* SessionModelTransport.Service
-        const executor = transport.bind(session)
-        yield* collect(executor, exchange("first"))
-        yield* Effect.sleep("5 millis")
-        yield* collect(executor, exchange("second", { rotateAfterMs: 1 }))
+        yield* collect(transport.bind(session), exchange("second"))
         expect(fixture.connections).toHaveLength(2)
-        expect(fixture.connections[0]?.closed).toBe(1)
-      }),
-    )
-  })
-
-  test("poisons a socket that receives data while idle", async () => {
-    const fixture = automatic()
-
-    await run(
-      fixture.connector,
-      Effect.gen(function* () {
-        const transport = yield* SessionModelTransport.Service
-        const executor = transport.bind(session)
-        yield* collect(executor, exchange("first"))
-        const connection = fixture.connections[0]
-        if (!connection) throw new Error("Expected connection")
-        Queue.offerUnsafe(connection.messages, "late")
-        yield* Effect.yieldNow
-        yield* collect(executor, exchange("second"))
-        expect(fixture.connections).toHaveLength(2)
-        expect(fixture.connections[0]?.closed).toBe(1)
+        expect(fixture.connections.map((item) => item.closed)).toEqual([1, 1])
       }),
     )
   })
@@ -1016,7 +984,7 @@ describe("SessionModelTransport", () => {
         expect(frames.slice(0, 3)).toEqual(["frame:0", "frame:1", "frame:2"])
         expect(frames.at(-2)).toBe(`frame:${burst - 1}`)
         expect(frames.at(-1)).toBe("completed")
-        expect(closed).toBe(0)
+        expect(closed).toBe(1)
       }),
     )
   })
@@ -1056,27 +1024,12 @@ describe("SessionModelTransport", () => {
         const transport = yield* SessionModelTransport.Service
         yield* collect(transport.bind(session), exchange("first"))
         yield* collect(transport.bind(otherSession), exchange("second"))
+        expect(fixture.connections.map((item) => item.closed)).toEqual([1, 1])
         yield* transport.close(session)
-        expect(fixture.connections.map((item) => item.closed)).toEqual([1, 0])
         yield* transport.closeAll
         expect(fixture.connections.map((item) => item.closed)).toEqual([1, 1])
       }),
     )
-  })
-
-  test("closes owned connections when the Location scope ends", async () => {
-    const fixture = automatic()
-
-    await run(
-      fixture.connector,
-      Effect.gen(function* () {
-        const transport = yield* SessionModelTransport.Service
-        yield* collect(transport.bind(session), exchange("first"))
-        expect(fixture.connections[0]?.closed).toBe(0)
-      }),
-    )
-
-    expect(fixture.connections[0]?.closed).toBe(1)
   })
 
   test("records metadata-only lifecycle metrics", async () => {
@@ -1093,9 +1046,7 @@ describe("SessionModelTransport", () => {
         const snapshots = yield* Metric.snapshot
         const lifecycle = snapshots.filter((item) => item.id === "opencode_session_websocket_events_total")
         const names = new Set(lifecycle.map((item) => item.attributes?.event))
-        expect(Array.from(names)).toEqual(
-          expect.arrayContaining(["connect", "reuse", "rotation", "reconnect", "send", "terminal"]),
-        )
+        expect(Array.from(names)).toEqual(expect.arrayContaining(["connect", "send", "terminal", "close"]))
         expect(JSON.stringify(lifecycle)).not.toContain("secret-one")
         expect(JSON.stringify(lifecycle)).not.toContain("secret-two")
       }).pipe(

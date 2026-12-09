@@ -11,21 +11,21 @@ import {
   type WebSocketConnector,
 } from "@opencode/ai/internal"
 import { AIError, AIErrorReason, TransportError, type TransportOperation } from "@opencode/ai/effect"
-import { Hash } from "@opencode/util/hash"
 import { withoutParentSpan } from "@opencode/util/observability/tracing"
-import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Metric, Queue, Scope, Semaphore, Stream } from "effect"
+import { Cause, Context, Duration, Effect, Fiber, Layer, Metric, Queue, Scope, Semaphore, Stream } from "effect"
 import { Headers } from "effect/http"
 import { Socket } from "effect/socket"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionSchema } from "./schema.js"
 import { webSocketConstructor } from "../effect/app-node-platform.js"
 
-const ROTATE_AFTER_MS = 55 * 60 * 1000
 const CONNECT_TIMEOUT = "15 seconds"
 // Reasoning models can stream nothing for several minutes while still working.
 const IDLE_TIMEOUT = "30 minutes"
 /** Consecutive exchanges lost to the socket before the Session stays on HTTP. */
 const MAX_STREAM_FAILURES = 5
+/** Consecutive failed connects before the Session stays on HTTP. */
+const MAX_CONNECT_FAILURES = 2
 const events = Metric.counter("opencode_session_websocket_events_total", {
   description: "Session WebSocket lifecycle events",
   incremental: true,
@@ -39,13 +39,10 @@ interface Active {
 }
 
 interface Channel {
-  readonly affinity: string
   readonly connection: WebSocketConnection
-  readonly openedAt: number
+  readonly url: string
   active?: Active
   closing: boolean
-  checkpoint?: ChannelCheckpoint
-  pending?: { readonly token: object; readonly checkpoint: ChannelCheckpoint }
   reader?: Fiber.Fiber<unknown, unknown>
 }
 
@@ -53,18 +50,21 @@ interface State {
   readonly lock: Semaphore.Semaphore
   closed: boolean
   httpFallback: boolean
+  connectFailures: number
   streamFailures: number
   channel?: Channel
+  checkpoint?: ChannelCheckpoint
+  pending?: { readonly token: object; readonly checkpoint: ChannelCheckpoint }
 }
 
-/** Selects the connection for one exchange. Its output feeds the affinity key, so changed headers reopen the socket. */
+/** Selects the connect target for one exchange. Every exchange opens its own connection. */
 export interface Handshake {
   readonly url: string
   readonly headers: Record<string, string>
 }
 
 /**
- * Per-exchange taps. `handshake` runs before the connection is selected; `send` sees each outbound
+ * Per-exchange taps. `handshake` runs before each connection opens; `send` sees each outbound
  * frame after the driver builds it; `receive` sees each inbound frame before the driver observes it.
  */
 export interface Interceptor {
@@ -114,8 +114,10 @@ const annotate = (
   })
 }
 
-const affinity = (exchange: WebSocketChannelExchange) =>
-  `${exchange.connect.url}:${Hash.sha256(JSON.stringify(Object.entries(exchange.connect.headers).sort(([a], [b]) => a.localeCompare(b))))}`
+const endpoint = (url: string) => {
+  const parsed = new URL(url)
+  return `${parsed.protocol}//${parsed.host}${parsed.pathname}`
+}
 
 const observationFrame = (observation: ChannelObservation) => {
   if (observation.type === "frame" || observation.type === "completed" || observation.type === "incomplete")
@@ -134,7 +136,13 @@ export const makeLayer = (connector: WebSocketConnector) =>
       const state = (sessionID: SessionSchema.ID) => {
         const current = states.get(sessionID)
         if (current) return current
-        const created = { lock: Semaphore.makeUnsafe(1), closed: false, httpFallback: false, streamFailures: 0 }
+        const created = {
+          lock: Semaphore.makeUnsafe(1),
+          closed: false,
+          httpFallback: false,
+          connectFailures: 0,
+          streamFailures: 0,
+        }
         states.set(sessionID, created)
         return created
       }
@@ -173,6 +181,7 @@ export const makeLayer = (connector: WebSocketConnector) =>
         channel.closing = true
         yield* Effect.logDebug("session websocket poisoned", {
           sessionTransport: "websocket",
+          url: channel.url,
           code: error.reason._tag === "Transport" ? error.reason.code : error.reason._tag,
           active: channel.active !== undefined,
         })
@@ -197,10 +206,34 @@ export const makeLayer = (connector: WebSocketConnector) =>
         yield* metric("fallback", { reason: "stream_failures" })
       })
 
+      // Every exchange connects, so one refused upgrade must not pin the whole Session to HTTP.
+      const connectFailure = Effect.fn("SessionModelTransport.connectFailure")(function* (
+        owner: State,
+        error: AIError,
+      ) {
+        owner.connectFailures++
+        yield* Effect.logWarning("session websocket connect failed", {
+          sessionTransport: "websocket",
+          phase: "connect",
+          delivery: "not-sent",
+          ...(error.reason._tag === "Transport"
+            ? { url: error.reason.url, code: error.reason.code }
+            : { code: error.reason._tag }),
+        })
+        yield* metric("connect_failure")
+        yield* metric("fallback")
+        if (owner.connectFailures < MAX_CONNECT_FAILURES) return
+        owner.httpFallback = true
+        yield* Effect.logWarning("session websocket keeps failing to connect; using http", {
+          sessionTransport: "websocket",
+          failures: owner.connectFailures,
+        })
+        yield* metric("fallback", { reason: "connect_failures" })
+      })
+
       const open = Effect.fn("SessionModelTransport.open")(function* (
         owner: State,
         exchange: WebSocketChannelExchange,
-        key: string,
       ) {
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
@@ -229,13 +262,9 @@ export const makeLayer = (connector: WebSocketConnector) =>
                 delivery: "not-sent",
               })
             }
-            const channel: Channel = {
-              affinity: key,
-              connection,
-              openedAt: yield* Clock.currentTimeMillis,
-              closing: false,
-            }
+            const channel: Channel = { connection, url: endpoint(exchange.connect.url), closing: false }
             owner.channel = channel
+            owner.connectFailures = 0
             channel.reader = yield* connection.messages.pipe(
               Stream.runForEach((message) =>
                 Effect.gen(function* () {
@@ -282,6 +311,7 @@ export const makeLayer = (connector: WebSocketConnector) =>
             yield* Effect.logDebug("session websocket connected", {
               sessionTransport: "websocket",
               phase: "connect",
+              url: channel.url,
             })
             yield* metric("connect")
             return channel
@@ -314,66 +344,25 @@ export const makeLayer = (connector: WebSocketConnector) =>
         const exchange: WebSocketChannelExchange = selected
           ? { ...input, connect: { ...input.connect, url: selected.url, headers: Headers.fromInput(selected.headers) } }
           : input
-        const key = affinity(exchange)
-        const now = yield* Clock.currentTimeMillis
-        const current = owner.channel
-        const rotateAfterMs = exchange.connect.rotateAfterMs ?? ROTATE_AFTER_MS
-        const rotation = current
-          ? current.affinity !== key
-            ? "affinity"
-            : now - current.openedAt >= rotateAfterMs
-              ? "age"
-              : undefined
-          : undefined
-        if (current && rotation) {
-          yield* Effect.logDebug("session websocket rotating", {
-            sessionTransport: "websocket",
-            phase: "connect",
-            reason: rotation,
-          })
-          yield* metric("rotation", { reason: rotation })
-          yield* metric("reconnect")
-          yield* closeChannel(owner, current)
-        }
-
-        if (owner.channel)
-          yield* Effect.logDebug("session websocket reused", {
-            sessionTransport: "websocket",
-            phase: "connect",
-          })
-        if (owner.channel) yield* metric("reuse")
-        const channel = owner.channel
-          ? owner.channel
-          : yield* open(owner, exchange, key).pipe(
-              Effect.catch((error) => {
-                if (error.reason._tag === "Transport" && error.reason.code === "owner-closed") return Effect.fail(error)
-                // Any connect failure, transient or not, pins the Session to HTTP until restart or move:
-                // a network that refuses the upgrade would otherwise charge every step for a failed connect.
-                owner.httpFallback = true
-                return Effect.logWarning("session websocket connect failed; using http", {
-                  sessionTransport: "websocket",
-                  phase: "connect",
-                  delivery: "not-sent",
-                  code: error.reason._tag === "Transport" ? error.reason.code : error.reason._tag,
-                }).pipe(
-                  Effect.andThen(metric("connect_failure")),
-                  Effect.andThen(metric("fallback")),
-                  Effect.as(undefined),
-                )
-              }),
-            )
+        const channel = yield* open(owner, exchange).pipe(
+          Effect.catch((error) => {
+            if (error.reason._tag === "Transport" && error.reason.code === "owner-closed") return Effect.fail(error)
+            return connectFailure(owner, error).pipe(Effect.as(undefined))
+          }),
+        )
         if (!channel) return fallback(exchange)
 
-        if (channel.pending) {
-          channel.pending = undefined
-          channel.checkpoint = undefined
+        // A checkpoint staged by an exchange that never completed is not safe to continue from.
+        if (owner.pending) {
+          owner.pending = undefined
+          owner.checkpoint = undefined
         }
 
-        const create = yield* exchange.driver.create(channel.checkpoint).pipe(
+        const create = yield* exchange.driver.create(owner.checkpoint).pipe(
           Effect.tapError(() => closeChannel(owner, channel)),
           Effect.onInterrupt(() => closeChannel(owner, channel)),
         )
-        if (create.mode === "full") channel.checkpoint = undefined
+        if (create.mode === "full") owner.checkpoint = undefined
         const message = interceptor?.send
           ? yield* interceptor.send(create.message).pipe(Effect.onInterrupt(() => closeChannel(owner, channel)))
           : create.message
@@ -381,6 +370,7 @@ export const makeLayer = (connector: WebSocketConnector) =>
           sessionTransport: "websocket",
           phase: "send",
           mode: create.mode,
+          url: channel.url,
         })
         const active: Active = {
           queue: yield* Queue.unbounded<string, AIError>(),
@@ -437,8 +427,8 @@ export const makeLayer = (connector: WebSocketConnector) =>
               terminal = observation
               active.delivery = "terminal"
               const staged = observation.type === "completed" ? observation.checkpoint : undefined
-              if (staged) channel.pending = { token, checkpoint: staged }
-              if (observation.type !== "completed" || !staged) channel.checkpoint = undefined
+              if (staged) owner.pending = { token, checkpoint: staged }
+              if (observation.type !== "completed" || !staged) owner.checkpoint = undefined
             }),
           ),
           Stream.takeUntil(observationTerminal),
@@ -452,31 +442,30 @@ export const makeLayer = (connector: WebSocketConnector) =>
                 owner.streamFailures = 0
                 yield* metric("terminal", { type: terminal.type })
                 if (terminal.type === "rejected") yield* metric("rejection", { recovery: terminal.recovery })
-                // The Codex backend stops serving a connection after any error frame: the next request is
-                // never answered and the socket dies with 1006. api.openai.com keeps it open, so reconnecting
-                // costs one handshake there. Drop the socket after every error so retries never race that.
-                if (terminal.type !== "completed" && terminal.type !== "incomplete") yield* closeChannel(owner, channel)
-                return
+              } else {
+                yield* metric("cancellation")
+                owner.checkpoint = undefined
+                owner.pending = undefined
+                const error = terminal
+                  ? transportError("WebSocket data arrived after the terminal event", {
+                      url: exchange.connect.url,
+                      operation: "read",
+                      code: "idle-data",
+                      phase: "receive",
+                      delivery: "accepted",
+                    })
+                  : transportError("Session WebSocket exchange did not reach a terminal event", {
+                      url: exchange.connect.url,
+                      operation: "read",
+                      code: "incomplete",
+                      phase: "receive",
+                      delivery: active.delivery === "provider-observed" ? "accepted" : "ambiguous",
+                    })
+                yield* poison(owner, channel, error)
               }
-              yield* metric("cancellation")
-              channel.checkpoint = undefined
-              channel.pending = undefined
-              const error = terminal
-                ? transportError("WebSocket data arrived after the terminal event", {
-                    url: exchange.connect.url,
-                    operation: "read",
-                    code: "idle-data",
-                    phase: "receive",
-                    delivery: "accepted",
-                  })
-                : transportError("Session WebSocket exchange did not reach a terminal event", {
-                    url: exchange.connect.url,
-                    operation: "read",
-                    code: "incomplete",
-                    phase: "receive",
-                    delivery: active.delivery === "provider-observed" ? "accepted" : "ambiguous",
-                  })
-              yield* poison(owner, channel, error)
+              // A kept connection can be dropped by the path in between while every write still
+              // succeeds; nothing at this layer notices until TCP retransmission gives up minutes later.
+              yield* closeChannel(owner, channel)
             }),
           ),
           Stream.catch((error) => {
@@ -501,9 +490,9 @@ export const makeLayer = (connector: WebSocketConnector) =>
           }),
         )
         const complete = Effect.sync(() => {
-          if (owner.channel !== channel || channel.pending?.token !== token) return
-          channel.checkpoint = channel.pending.checkpoint
-          channel.pending = undefined
+          if (owner.pending?.token !== token) return
+          owner.checkpoint = owner.pending.checkpoint
+          owner.pending = undefined
         })
         return { frames, complete, http: channel.connection.http }
       })

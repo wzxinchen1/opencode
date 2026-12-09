@@ -23,7 +23,6 @@ const decodeMessage = ProviderShared.validateWith(Schema.decodeUnknownEffect(Web
 export interface Options {
   readonly id: string
   readonly name: string
-  readonly rotateAfterMs?: number
   readonly enabled?: (url: string) => boolean
   readonly url?: (url: string) => string
   readonly headers?: (headers: Headers.Headers) => Headers.Headers
@@ -35,7 +34,6 @@ export interface Prepared {
   readonly channel?: {
     readonly url: string
     readonly headers: Headers.Headers
-    readonly rotateAfterMs?: number
     readonly driver: WebSocketChannelDriver
   }
 }
@@ -132,7 +130,6 @@ export const transport = <Body>(options: Options): Transport<Body, Prepared, str
                 return {
                   url: yield* WebSocketTransport.toWebSocketUrl(options.url?.(parts.url) ?? parts.url),
                   headers,
-                  rotateAfterMs: options.rotateAfterMs,
                   driver: OpenResponsesContinuation.driver({
                     id: options.id,
                     name: options.name,
@@ -170,7 +167,6 @@ export const transport = <Body>(options: Options): Transport<Body, Prepared, str
           connect: {
             url: prepared.channel.url,
             headers: prepared.channel.headers,
-            rotateAfterMs: prepared.channel.rotateAfterMs,
           },
           fallback: () =>
             Stream.unwrap(

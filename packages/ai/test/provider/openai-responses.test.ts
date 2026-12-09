@@ -1103,7 +1103,6 @@ describe("OpenAI Responses route", () => {
             webSocket: {
               execute: (exchange) =>
                 Effect.gen(function* () {
-                  expect(exchange.connect.rotateAfterMs).toBe(55 * 60 * 1000)
                   expect(exchange.connect.headers["openai-beta"]).toBe("responses_websockets=2026-02-06")
                   expect(exchange.connect.headers["content-length"]).toBeUndefined()
                   yield* exchange.driver
@@ -1204,7 +1203,6 @@ describe("OpenAI Responses route", () => {
           execute: (exchange) =>
             Effect.gen(function* () {
               expect(exchange.connect.url).toBe("wss://api.x.ai/v1/responses")
-              expect(exchange.connect.rotateAfterMs).toBe(24 * 60 * 1000)
               expect(exchange.connect.headers.authorization).toBe("Bearer test")
               expect(exchange.connect.headers["openai-beta"]).toBeUndefined()
               expect(JSON.parse((yield* exchange.driver.create(undefined)).message)).toMatchObject({
@@ -1254,7 +1252,6 @@ describe("OpenAI Responses route", () => {
               execute: (exchange) =>
                 Effect.gen(function* () {
                   expect(exchange.connect.url).toBe("wss://opencode-test.openai.azure.com/openai/v1/responses")
-                  expect(exchange.connect.rotateAfterMs).toBe(55 * 60 * 1000)
                   expect(exchange.connect.headers.authorization).toBe(item.headers.authorization)
                   expect(exchange.connect.headers["api-key"]).toBe(item.headers["api-key"])
                   expect(exchange.connect.headers["openai-beta"]).toBeUndefined()

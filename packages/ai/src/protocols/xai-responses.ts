@@ -109,9 +109,8 @@ export const compact: CompactOperation = (request, executor, options) =>
 export const transport = OpenResponsesChannel.transport<typeof Body.Type>({
   id: ADAPTER,
   name: NAME,
-  rotateAfterMs: 24 * 60 * 1000,
   // xAI continues a chain only from stored responses: with `store: false` (the route default) `previous_response_id`
-  // fails with "Response with id=… not found", so those steps are sent in full over the reused connection. It also
+  // fails with "Response with id=… not found", so those steps are sent in full on every exchange. It also
   // rejects `instructions` next to `previous_response_id` and keeps the instructions of the response it continues.
   continuation: ({ instructions: _instructions, ...request }) => (request.store === false ? undefined : request),
 })

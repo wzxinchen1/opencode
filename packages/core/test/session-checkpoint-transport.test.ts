@@ -122,7 +122,7 @@ it.live("trigger reuses the append baseline and clears it before the next genera
       "chatgpt-account-id": "account",
       "x-codex-beta-features": "remote_compaction_v2",
     })
-    expect(server.opens()).toBe(1)
+    expect(server.opens()).toBe(3)
     expect(server.http).toHaveLength(0)
   }),
 )

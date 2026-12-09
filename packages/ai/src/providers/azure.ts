@@ -12,8 +12,6 @@ import { mergeRequestOptions, ProviderConfigurationError, ProviderID } from "../
 import { statelessResponses } from "./open-responses-options.js"
 import { openAIDefaultOptions, type OpenAINativeOptionsInput } from "./openai-options.js"
 
-const RESPONSES_WEBSOCKET_ROTATE_AFTER_MS = 55 * 60 * 1000
-
 type AtLeastOne<T> = { [K in keyof T]: Required<Pick<T, K>> & Partial<Omit<T, K>> }[keyof T]
 
 const responses = Api.http({
@@ -25,7 +23,6 @@ const responses = Api.http({
   transport: OpenAIResponses.channelTransport({
     id: "azure-openai-responses",
     name: "Azure OpenAI Responses",
-    rotateAfterMs: RESPONSES_WEBSOCKET_ROTATE_AFTER_MS,
     enabled: (value) => {
       const url = new URL(value)
       return (
