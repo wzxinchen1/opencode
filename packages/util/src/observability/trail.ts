@@ -59,13 +59,13 @@ const RETRY_BASE_MS = 1000
 const RETRY_MAX_MS = 30000
 const REQUEST_TIMEOUT_MS = 120000
 const SHUTDOWN_TIMEOUT_MS = 5000
-const ZERO_TRACE_ID = "00000000000000000000000000000000"
 
 interface State {
   readonly endpoint: string
   readonly project: string
   readonly machine: string
   readonly token?: string
+  readonly systemTraceId: string
   readonly spans: SpanInput[]
   readonly logs: LogInput[]
   readonly traceIds: Map<string, string>
@@ -159,7 +159,7 @@ const toLog = (target: State, entry: Logger.Options<unknown>): LogInput => {
   const span = entry.fiber.cache.span
   const level = entry.logLevel.toLowerCase()
   return {
-    traceId: span === undefined ? ZERO_TRACE_ID : spanId(span.traceId, 32, target.traceIds),
+    traceId: span === undefined ? target.systemTraceId : spanId(span.traceId, 32, target.traceIds),
     spanId: span === undefined ? null : spanId(span.spanId, 16, target.spanIds),
     ts: entry.date.getTime(),
     level,
@@ -337,6 +337,7 @@ export function make(options: Options) {
   const target: State = {
     endpoint: options.endpoint,
     project: options.project ?? "opencode",
+    systemTraceId: globalThis.crypto.randomUUID().replaceAll("-", ""),
     machine: options.machine ?? "unknown",
     ...(options.token === undefined ? {} : { token: options.token }),
     spans: [],

@@ -58,7 +58,7 @@ test("exports the Effect span tree and logs to the trail ingest endpoint", async
     const boot = logs.find((log) => log.message === "boot")
     const hello = logs.find((log) => typeof log.message === "string" && log.message.startsWith("hello"))
     expect(boot).toMatchObject({
-      traceId: "00000000000000000000000000000000",
+      traceId: expect.stringMatching(/^[a-f0-9]{32}$/),
       spanId: null,
       level: "info",
       project: "opencode",
@@ -67,6 +67,7 @@ test("exports the Effect span tree and logs to the trail ingest endpoint", async
       meta: null,
       error: null,
     })
+    expect(boot?.traceId).not.toBe("00000000000000000000000000000000")
     expect(hello).toMatchObject({
       traceId: parent?.traceId,
       spanId: parent?.spanId,
@@ -113,13 +114,15 @@ test("Observability.layer installs the trail logger next to the OTLP loggers", a
     )
 
     const logs = bodies.flatMap((body) => body.logs ?? [])
-    expect(logs.find((log) => log.message === "installed")).toMatchObject({
+    const installed = logs.find((log) => log.message === "installed")
+    expect(installed).toMatchObject({
       level: "info",
       project: "opencode",
       machine: "test",
-      traceId: "00000000000000000000000000000000",
+      traceId: expect.stringMatching(/^[a-f0-9]{32}$/),
       spanId: null,
     })
+    expect(installed?.traceId).not.toBe("00000000000000000000000000000000")
   } finally {
     server.stop(true)
   }
