@@ -781,7 +781,7 @@ describe("AzurePlugin transport", () => {
       })
       yield* addPlugin()
 
-      expect(required(yield* providers.get(Provider.ID.azure)).settings?.transport).toBe("websocket")
+      expect(required(yield* providers.get(Provider.ID.azure)).settings?.transport).toBe("http")
       const transports = yield* Effect.forEach(Object.keys(variants), (id) =>
         models
           .get(Provider.ID.azure, Model.ID.make(id))

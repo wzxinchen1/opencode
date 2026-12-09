@@ -100,7 +100,7 @@ export const XAIPlugin = define({
       if (!providers.get(providerID)) return
       providers.update(providerID, (provider) => {
         provider.settings = Provider.mergeOverlay(provider.settings, {
-          transport: provider.settings?.transport ?? "websocket",
+          transport: provider.settings?.transport ?? "http",
         })
       })
     })

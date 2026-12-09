@@ -319,7 +319,7 @@ describe("ConfigProviderPlugin.Plugin", () => {
           editor.models.update(providerID, modelID, () => {})
         })
         yield* builtin.plugin.effect(host)
-        expect((yield* providers.get(providerID))?.settings?.transport).toBe("websocket")
+        expect((yield* providers.get(providerID))?.settings?.transport).toBe("http")
         expect((yield* models.get(providerID, modelID))?.settings?.transport).toBeUndefined()
 
         yield* addPlugin([
@@ -328,7 +328,7 @@ describe("ConfigProviderPlugin.Plugin", () => {
             info: decode({
               providers: {
                 [builtin.id]: {
-                  settings: { transport: "http" },
+                  settings: { transport: "websocket" },
                   models: { override: { modelID: builtin.model } },
                 },
               },
@@ -336,7 +336,7 @@ describe("ConfigProviderPlugin.Plugin", () => {
           }),
         ])
 
-        expect((yield* providers.get(providerID))?.settings?.transport).toBe("http")
+        expect((yield* providers.get(providerID))?.settings?.transport).toBe("websocket")
         expect((yield* models.get(providerID, modelID))?.settings?.transport).toBeUndefined()
         expect((yield* models.get(providerID, Model.ID.make("override")))?.settings?.transport).toBeUndefined()
       }),

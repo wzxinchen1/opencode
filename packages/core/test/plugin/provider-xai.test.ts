@@ -115,7 +115,7 @@ describe("XAIPlugin", () => {
     }),
   )
 
-  it.effect("enables xAI Responses WebSockets", () =>
+  it.effect("defaults xAI Responses to HTTP", () =>
     Effect.gen(function* () {
       const providers = yield* Provider.Service
       const models = yield* Model.Service
@@ -132,7 +132,7 @@ describe("XAIPlugin", () => {
 
       const provider = yield* providers.get(providerID)
       const model = yield* models.get(providerID, Model.ID.make("grok-4.6"))
-      expect(provider?.settings?.transport).toBe("websocket")
+      expect(provider?.settings?.transport).toBe("http")
       expect(model?.settings?.transport).toBeUndefined()
     }),
   )

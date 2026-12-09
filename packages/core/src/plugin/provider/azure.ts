@@ -356,7 +356,7 @@ export function make(
             provider.settings = {
               ...provider.settings,
               ...(resourceName === undefined ? {} : { resourceName }),
-              ...(websocket ? { transport: provider.settings?.transport ?? "websocket" } : {}),
+              ...(websocket ? { transport: provider.settings?.transport ?? "http" } : {}),
               ...(resourceName !== undefined && typeof provider.settings?.baseURL === "string"
                 ? { baseURL: expandResourceName(provider.settings.baseURL, resourceName) }
                 : {}),

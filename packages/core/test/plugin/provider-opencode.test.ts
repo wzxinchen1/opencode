@@ -2628,7 +2628,7 @@ describe("OpencodePlugin with a Console config", () => {
           yield* OpenAIPlugin.effect(host)
           yield* ConfigProviderPlugin.Plugin.effect(host)
 
-          expect(required(yield* providers.get(Provider.ID.openai)).settings?.transport).toBe("websocket")
+          expect(required(yield* providers.get(Provider.ID.openai)).settings?.transport).toBe("http")
           const consoleOpenAI = required(yield* providers.get(Provider.ID.make("console-openai")))
           expect(consoleOpenAI.name).toBe("Console OpenAI")
           expect(consoleOpenAI.integrationID).toBe(Integration.ID.make("opencode"))
