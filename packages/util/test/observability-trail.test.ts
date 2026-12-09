@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Logger } from "effect"
+import { Observability } from "../src/observability.js"
 import { Trail } from "../src/observability/trail.js"
 
-test("exports the Effect span tree to the trail ingest endpoint", async () => {
-  const bodies: Array<{ spans?: Array<Record<string, unknown>> }> = []
+test("exports the Effect span tree and logs to the trail ingest endpoint", async () => {
+  const bodies: Array<{
+    spans?: Array<Record<string, unknown>>
+    logs?: Array<Record<string, unknown>>
+  }> = []
   const paths: string[] = []
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -16,17 +20,24 @@ test("exports the Effect span tree to the trail ingest endpoint", async () => {
   })
 
   try {
-    const tracing = Trail.layer({ endpoint: server.url.origin, project: "opencode", machine: "test" })
+    const trail = Trail.make({ endpoint: server.url.origin, project: "opencode", machine: "test" })
+    if (trail === undefined) throw new Error("trail instance was not created")
+
     await Effect.runPromise(
       Effect.gen(function* () {
-        yield* Effect.annotateCurrentSpan("session.id", "ses_trail")
-        yield* Effect.succeed(1).pipe(Effect.withSpan("child"))
-        yield* Effect.fail(new Error("boom")).pipe(Effect.withSpan("failed"), Effect.exit)
-      }).pipe(Effect.withSpan("parent"), Effect.provide(tracing), Effect.scoped),
+        yield* Effect.logInfo("boot")
+        yield* Effect.gen(function* () {
+          yield* Effect.annotateCurrentSpan("session.id", "ses_trail")
+          yield* Effect.logInfo("hello", { answer: 42 }).pipe(Effect.annotateLogs({ phase: "start" }))
+          yield* Effect.succeed(1).pipe(Effect.withSpan("child"))
+          yield* Effect.fail(new Error("boom")).pipe(Effect.withSpan("failed"), Effect.exit)
+        }).pipe(Effect.withSpan("parent"))
+      }).pipe(Effect.provide(trail.layer), Effect.provide(Logger.layer([trail.logger])), Effect.scoped),
     )
 
     expect(paths).toEqual(["/api/ingest"])
     const spans = bodies.flatMap((body) => body.spans ?? [])
+    const logs = bodies.flatMap((body) => body.logs ?? [])
     const parent = spans.find((span) => span.name === "parent")
     const child = spans.find((span) => span.name === "child")
     const failed = spans.find((span) => span.name === "failed")
@@ -43,6 +54,72 @@ test("exports the Effect span tree to the trail ingest endpoint", async () => {
     expect(child?.parentSpanId).toBe(parent?.spanId)
     expect(failed).toMatchObject({ status: "error", error: { message: "boom" } })
     expect(new Set(spans.map((span) => span.traceId)).size).toBe(1)
+
+    const boot = logs.find((log) => log.message === "boot")
+    const hello = logs.find((log) => typeof log.message === "string" && log.message.startsWith("hello"))
+    expect(boot).toMatchObject({
+      traceId: "00000000000000000000000000000000",
+      spanId: null,
+      level: "info",
+      project: "opencode",
+      machine: "test",
+      sessionID: null,
+      meta: null,
+      error: null,
+    })
+    expect(hello).toMatchObject({
+      traceId: parent?.traceId,
+      spanId: parent?.spanId,
+      level: "info",
+      project: "opencode",
+      machine: "test",
+      sessionID: "ses_trail",
+    })
+    expect(typeof hello?.ts).toBe("number")
+    expect(hello?.meta).toMatchObject({ phase: "start" })
+  } finally {
+    server.stop(true)
+  }
+})
+
+test("Observability.layer installs the trail logger next to the OTLP loggers", async () => {
+  const bodies: Array<{ logs?: Array<Record<string, unknown>> }> = []
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      bodies.push(await request.json())
+      return Response.json({})
+    },
+  })
+
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Effect.logInfo("installed")
+      }).pipe(
+        Effect.provide(
+          Observability.layer({
+            client: "test",
+            version: "test",
+            channel: "local",
+            trailEndpoint: server.url.origin,
+            trailProject: "opencode",
+            trailMachine: "test",
+          }),
+        ),
+        Effect.scoped,
+      ),
+    )
+
+    const logs = bodies.flatMap((body) => body.logs ?? [])
+    expect(logs.find((log) => log.message === "installed")).toMatchObject({
+      level: "info",
+      project: "opencode",
+      machine: "test",
+      traceId: "00000000000000000000000000000000",
+      spanId: null,
+    })
   } finally {
     server.stop(true)
   }

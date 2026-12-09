@@ -37,15 +37,26 @@ export function layer(
     version: options.version ?? "unknown",
     channel: options.channel ?? "local",
   }
+  const trail = Trail.make({
+    endpoint: options.trailEndpoint,
+    project: options.trailProject ?? "opencode",
+    machine: options.trailMachine,
+    token: options.trailToken,
+  })
   const local = Logger.layer(Logging.loggers(app.channel === "local", app.channel), { mergeWithExisting: false }).pipe(
     Layer.provide(LayerNode.compile(filesystem)),
     Layer.orDie,
     Layer.merge(Layer.succeed(References.MinimumLogLevel, Logging.minimumLogLevel())),
   )
-  if (!options.endpoint && !options.trailEndpoint) return local
-  const logs = Logger.layer([...Logging.loggers(app.channel === "local", app.channel), ...Otlp.loggers(options, app)], {
-    mergeWithExisting: false,
-  }).pipe(
+  if (!options.endpoint && trail === undefined) return local
+  const logs = Logger.layer(
+    [
+      ...Logging.loggers(app.channel === "local", app.channel),
+      ...Otlp.loggers(options, app),
+      ...(trail === undefined ? [] : [trail.logger]),
+    ],
+    { mergeWithExisting: false },
+  ).pipe(
     Layer.provide(LayerNode.compile(filesystem)),
     Layer.provide(OtlpSerialization.layerJson),
     Layer.provide(FetchHttpClient.layer),
@@ -53,18 +64,9 @@ export function layer(
     Layer.orDie,
     Layer.merge(Layer.succeed(References.MinimumLogLevel, Logging.minimumLogLevel())),
   )
-  if (options.trailEndpoint !== undefined && options.trailEndpoint.length > 0)
-    return Layer.merge(
-      logs,
-      Trail.layer({
-        endpoint: options.trailEndpoint,
-        project: options.trailProject ?? "opencode",
-        machine: options.trailMachine,
-        token: options.trailToken,
-      }),
-    ).pipe(Layer.catchCause(() => local))
+  if (trail !== undefined) return Layer.merge(logs, trail.layer)
   return Layer.merge(logs, Otlp.tracingLayer(options, app)).pipe(Layer.catchCause(() => local))
-}
+  }
 
 // Layer.suspend: constructing the loggers eagerly at module scope performs
 // I/O (file logger, run id) that workerd forbids in global scope.
