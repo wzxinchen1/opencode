@@ -92,10 +92,10 @@ for (const recovery of ["reconnect", "http-fallback", "ambiguous-send"] as const
           const second = { ...first, messages: [...first.messages, compacted.message, Message.user("second")] }
           yield* ai.generate(second, options)
           expect(sockets).toHaveLength(2)
-          expect(websocket[1]?.body).toMatchObject({
-            store: false,
-            previous_response_id: "resp_1",
-            input: [{ role: "user", content: [{ type: "input_text", text: "second" }] }],
+          expect(websocket[1]?.body).not.toHaveProperty("previous_response_id")
+          expect((websocket[1]?.body?.input as Array<unknown>).at(-1)).toMatchObject({
+            role: "user",
+            content: [{ type: "input_text", text: "second" }],
           })
           const third = { ...second, messages: [...second.messages, Message.user("third")] }
           if (recovery === "ambiguous-send") {
@@ -112,13 +112,17 @@ for (const recovery of ["reconnect", "http-fallback", "ambiguous-send"] as const
           yield* ai.generate(third, options)
           const body = recovery === "reconnect" ? websocket.at(-1)?.body : http[0]
           if (recovery === "reconnect") {
+            expect(body).not.toHaveProperty("previous_response_id")
             expect(body).toMatchObject({
               store: false,
-              previous_response_id: "resp_2",
-              input: [{ role: "user", content: [{ type: "input_text", text: "third" }] }],
+              input: [
+                { role: "user", content: [{ type: "input_text", text: "first" }] },
+                checkpoint,
+                { role: "user", content: [{ type: "input_text", text: "second" }] },
+                { role: "user", content: [{ type: "input_text", text: "third" }] },
+              ],
             })
           } else {
-            expect(body).not.toHaveProperty("previous_response_id")
             expect(body).toMatchObject({
               store: false,
               input: [

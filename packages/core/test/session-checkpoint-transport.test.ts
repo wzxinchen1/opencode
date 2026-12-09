@@ -91,7 +91,7 @@ const fixture = (mode: "success" | "invalid" | "fallback") =>
     }
   })
 
-it.live("trigger reuses the append baseline and clears it before the next generation", () =>
+it.live("trigger sends a full request as a new connection", () =>
   Effect.gen(function* () {
     const server = yield* fixture("success")
     const transport = yield* SessionModelTransport.Service
@@ -101,9 +101,13 @@ it.live("trigger reuses the append baseline and clears it before the next genera
       { ...server.request, messages: [...server.request.messages, first.message] },
       { mechanism: "trigger", webSocket },
     )
+    expect(server.requests[1]?.previous_response_id).toBeUndefined()
     expect(server.requests[1]).toMatchObject({
-      previous_response_id: "resp_1",
-      input: [{ type: "compaction_trigger" }],
+      input: [
+        { type: "message", role: "user", content: [{ type: "input_text", text: "First" }] },
+        { type: "message", role: "assistant", content: [{ type: "output_text", text: "Hello" }] },
+        { type: "compaction_trigger" },
+      ],
     })
     expect(compacted.responseID).toBe("resp_2")
     expect(compacted.usage).toMatchObject({ inputTokens: 100, outputTokens: 10 })

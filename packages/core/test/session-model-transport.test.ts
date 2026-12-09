@@ -129,7 +129,7 @@ describe("SessionModelTransport", () => {
     )
   })
 
-  test("commits checkpoints only after successful outer completion", async () => {
+  test("starts every exchange full", async () => {
     const checkpoints: Array<unknown> = []
     const candidate = { protocol: "test", value: { response: "one" } }
     const connector: WebSocketConnector = {
@@ -165,7 +165,7 @@ describe("SessionModelTransport", () => {
         yield* collect(executor, item("second"))
         yield* collect(executor, item("third"))
 
-        expect(checkpoints).toEqual([undefined, candidate, undefined])
+        expect(checkpoints).toEqual([undefined, undefined, undefined])
       }),
     )
   })
@@ -229,7 +229,7 @@ describe("SessionModelTransport", () => {
     )
   })
 
-  test("carries a checkpoint onto the next exchange's connection", async () => {
+  test("starts each new connection full", async () => {
     const fixture = automatic()
     const checkpoints: Array<unknown> = []
     const candidate = { protocol: "test", value: { response: "one" } }
@@ -253,14 +253,14 @@ describe("SessionModelTransport", () => {
         yield* collectComplete(executor, item("first", "one"))
         yield* collect(executor, item("second", "two"))
 
-        expect(checkpoints).toEqual([undefined, candidate])
+        expect(checkpoints).toEqual([undefined, undefined])
         expect(fixture.connections).toHaveLength(2)
         expect(fixture.connections.map((item) => item.headers.authorization)).toEqual(["one", "two"])
       }),
     )
   })
 
-  test("clears a rejected checkpoint before the runner retries full", async () => {
+  test("starts the retry full", async () => {
     const fixture = automatic()
     const checkpoints: Array<unknown> = []
     const candidate = { protocol: "test", value: { response: "one" } }
@@ -301,7 +301,7 @@ describe("SessionModelTransport", () => {
         yield* Effect.result(collect(executor, item("rejected")))
         yield* collect(executor, item("retry"))
 
-        expect(checkpoints).toEqual([undefined, candidate, undefined])
+        expect(checkpoints).toEqual([undefined, undefined, undefined])
         expect(fixture.connections).toHaveLength(3)
         expect(fixture.connections.map((item) => item.closed)).toEqual([1, 1, 1])
       }),

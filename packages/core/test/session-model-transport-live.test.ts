@@ -138,30 +138,26 @@ describe("SessionModelTransport local WebSocket server", () => {
           expect(Message.text(first.message)).toBe("Hello")
           expect(Message.text(second.message)).toBe("Brief")
           expect(server.state.opens).toBe(2)
-          expect(requests[1]).toMatchObject({
-            previous_response_id: "resp_1",
-            input: [{ role: "user", content: [{ type: "input_text", text: "Be brief" }] }],
+          expect(requests[1]).not.toHaveProperty("previous_response_id")
+          expect((requests[1]?.input as Array<unknown>)[0]).toMatchObject({
+            role: "user",
+            content: [{ type: "input_text", text: "First" }],
+          })
+          expect((requests[1]?.input as Array<unknown>).at(-1)).toMatchObject({
+            role: "user",
+            content: [{ type: "input_text", text: "Be brief" }],
           })
         }),
     )
   })
 
-  test("clears a rejected continuation and keeps one provider request per attempt", async () => {
+  test("sends every exchange full", async () => {
     const requests: Array<Record<string, unknown>> = []
     await withServer(
       {
         message: (socket, message) => {
           requests.push(JSON.parse(message.toString()))
           const index = requests.length
-          if (index === 2) {
-            socket.send(
-              JSON.stringify({
-                type: "error",
-                error: { code: "previous_response_not_found", message: "Missing response" },
-              }),
-            )
-            return
-          }
           const id = `msg_${index}`
           const text = index === 1 ? "Hello" : "Recovered"
           socket.send(JSON.stringify({ type: "response.created", response: { id: `resp_${index}` } }))
@@ -203,27 +199,19 @@ describe("SessionModelTransport local WebSocket server", () => {
             messages: [Message.user("First"), Message.assistant("Hello"), Message.user("Continue")],
           })
 
-          yield* AI.Service.use((llm) =>
+          const first = yield* AI.Service.use((llm) =>
             llm.generate(ai.request({ model, prompt: "First" }), { webSocket: executor }),
           ).pipe(Effect.provide(layer))
-          const rejected = yield* AI.Service.use((llm) => llm.generate(request, { webSocket: executor })).pipe(
-            Effect.provide(layer),
-            Effect.flip,
-          )
-          const recovered = yield* AI.Service.use((llm) => llm.generate(request, { webSocket: executor })).pipe(
+          const second = yield* AI.Service.use((llm) => llm.generate(request, { webSocket: executor })).pipe(
             Effect.provide(layer),
           )
 
-          expect(rejected.reason).toMatchObject({
-            _tag: "Transport",
-            delivery: "rejected",
-            recovery: "retry-full",
-          })
-          expect(Message.text(recovered.message)).toBe("Recovered")
-          expect(requests).toHaveLength(3)
-          expect(requests[1]).toHaveProperty("previous_response_id", "resp_1")
-          expect(requests[2]).not.toHaveProperty("previous_response_id")
-          expect(server.state.opens).toBe(3)
+          expect(Message.text(first.message)).toBe("Hello")
+          expect(Message.text(second.message)).toBe("Recovered")
+          expect(requests).toHaveLength(2)
+          expect(requests[0]).not.toHaveProperty("previous_response_id")
+          expect(requests[1]).not.toHaveProperty("previous_response_id")
+          expect(server.state.opens).toBe(2)
         }),
     )
   })

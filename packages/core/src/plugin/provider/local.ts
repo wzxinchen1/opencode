@@ -1,6 +1,6 @@
 import { define } from "@opencode/plugin/effect/plugin"
 import type { Entry } from "@opencode/schema/config"
-import { Duration, Effect, FiberHandle, FiberSet, Option, Schedule, type Schema, Semaphore, Stream } from "effect"
+import { Duration, Effect, FiberHandle, FiberSet, Option, type Schema, Semaphore, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Config } from "../../config.js"
 import { Environment } from "../../environment/index.js"
@@ -21,9 +21,10 @@ export type LocalModel = {
   readonly type?: "chat" | "decision"
 }
 
-// Remote and tunnelled hosts can take several seconds to connect. Discovery runs in the background, so waiting
-// only delays when the models appear.
-const requestTimeout = "15 seconds"
+// Discovery runs in the background, so a reachable endpoint answers fast; an unresponsive one is
+// retried with backoff instead of holding a request open for the whole probe timeout.
+const requestTimeout = "2 seconds"
+const RETRY_MAX_MS = 5 * 60_000
 
 export type LocalDiscoveryClient = ReturnType<typeof createClient>
 
@@ -140,33 +141,52 @@ export function createLocalProviderPlugin<Discovered>(input: {
         const attempt = Effect.suspend(() => {
           const current = source.current
           return refresh().pipe(
+            Effect.as(true),
             Effect.catch((cause) => {
-              if (current !== source.current || !current.explicit || loaded.failing) return Effect.void
+              if (current !== source.current || !current.explicit || loaded.failing) return Effect.succeed(false)
               loaded.failing = true
               return Effect.logWarning(`failed to discover ${input.name} models`, {
                 baseURL: current.baseURL,
                 cause,
-              })
+              }).pipe(Effect.as(false))
             }),
           )
         })
         const polling = yield* FiberHandle.make<void, never>()
+        let failures = 0
+        const poll = (): Effect.Effect<void> =>
+          attempt.pipe(
+            Effect.flatMap((ok) =>
+              Effect.sync(() => {
+                failures = ok ? 0 : failures + 1
+              }).pipe(
+                Effect.andThen(
+                  Effect.sleep(
+                    ok
+                      ? interval
+                      : Duration.millis(
+                          Math.min(
+                            RETRY_MAX_MS,
+                            Duration.toMillis(interval) * 2 ** Math.min(failures - 1, 10),
+                        ),
+                  ),
+                ),
+              ),
+            )),
+            Effect.andThen(Effect.suspend(poll)),
+          )
         const syncPolling = (immediate: boolean) =>
           Effect.suspend(() =>
             source.current.endpoint
-              ? FiberHandle.run(
-                  polling,
-                  immediate
-                    ? attempt.pipe(Effect.repeat(Schedule.spaced(interval)))
-                    : Effect.sleep(interval).pipe(Effect.andThen(attempt), Effect.forever),
-                  { onlyIfMissing: true },
-                )
+              ? FiberHandle.run(polling, immediate ? poll() : Effect.sleep(interval).pipe(Effect.andThen(Effect.suspend(poll))), {
+                  onlyIfMissing: true,
+                })
               : FiberHandle.clear(polling),
           )
         yield* syncPolling(true)
         // Event handlers start discovery without waiting on it, so a slow endpoint doesn't hold up the next event.
         const background = yield* FiberSet.make()
-        yield* ProviderRefresh.onSwitch(input.providerID, FiberSet.run(background, attempt))
+        yield* ProviderRefresh.onSwitch(input.providerID, FiberSet.run(background, attempt.pipe(Effect.asVoid)))
         const reload = Effect.fn("LocalProviderPlugin.reload")(function* () {
           const next = configured(yield* config.entries(), input.providerID, defaultOrigin, suffix)
           if (

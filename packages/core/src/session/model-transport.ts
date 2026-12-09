@@ -3,7 +3,6 @@ export * as SessionModelTransport from "./model-transport.js"
 import {
   WebSocketTransport,
   type ChannelObservation,
-  type ChannelCheckpoint,
   type WebSocketChannelExchange,
   type WebSocketChannelExecution,
   type WebSocketChannelExecutor,
@@ -53,8 +52,6 @@ interface State {
   connectFailures: number
   streamFailures: number
   channel?: Channel
-  checkpoint?: ChannelCheckpoint
-  pending?: { readonly token: object; readonly checkpoint: ChannelCheckpoint }
 }
 
 /** Selects the connect target for one exchange. Every exchange opens its own connection. */
@@ -352,17 +349,13 @@ export const makeLayer = (connector: WebSocketConnector) =>
         )
         if (!channel) return fallback(exchange)
 
-        // A checkpoint staged by an exchange that never completed is not safe to continue from.
-        if (owner.pending) {
-          owner.pending = undefined
-          owner.checkpoint = undefined
-        }
-
-        const create = yield* exchange.driver.create(owner.checkpoint).pipe(
+        // Every exchange opens its own connection, so a checkpoint from an earlier exchange
+        // names a response the fresh connection does not have. Start full here; the provider
+        // rejects an incremental request on a new connection with previous_response_not_found.
+        const create = yield* exchange.driver.create(undefined).pipe(
           Effect.tapError(() => closeChannel(owner, channel)),
           Effect.onInterrupt(() => closeChannel(owner, channel)),
         )
-        if (create.mode === "full") owner.checkpoint = undefined
         const message = interceptor?.send
           ? yield* interceptor.send(create.message).pipe(Effect.onInterrupt(() => closeChannel(owner, channel)))
           : create.message
@@ -404,7 +397,6 @@ export const makeLayer = (connector: WebSocketConnector) =>
         yield* metric("send")
 
         let terminal: ChannelObservation | undefined
-        const token = {}
         const frames = Stream.fromQueue(active.queue).pipe(
           Stream.timeoutOrElse({
             duration: idleTimeout === false ? Duration.infinity : (idleTimeout ?? IDLE_TIMEOUT),
@@ -426,9 +418,6 @@ export const makeLayer = (connector: WebSocketConnector) =>
               if (!observationTerminal(observation)) return
               terminal = observation
               active.delivery = "terminal"
-              const staged = observation.type === "completed" ? observation.checkpoint : undefined
-              if (staged) owner.pending = { token, checkpoint: staged }
-              if (observation.type !== "completed" || !staged) owner.checkpoint = undefined
             }),
           ),
           Stream.takeUntil(observationTerminal),
@@ -444,8 +433,6 @@ export const makeLayer = (connector: WebSocketConnector) =>
                 if (terminal.type === "rejected") yield* metric("rejection", { recovery: terminal.recovery })
               } else {
                 yield* metric("cancellation")
-                owner.checkpoint = undefined
-                owner.pending = undefined
                 const error = terminal
                   ? transportError("WebSocket data arrived after the terminal event", {
                       url: exchange.connect.url,
@@ -489,12 +476,7 @@ export const makeLayer = (connector: WebSocketConnector) =>
             )
           }),
         )
-        const complete = Effect.sync(() => {
-          if (owner.pending?.token !== token) return
-          owner.checkpoint = owner.pending.checkpoint
-          owner.pending = undefined
-        })
-        return { frames, complete, http: channel.connection.http }
+        return { frames, complete: Effect.void, http: channel.connection.http }
       })
 
       const bind = (
