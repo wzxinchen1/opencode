@@ -79,8 +79,8 @@ const layer = Layer.effect(
         error: { type: "aborted", message: "Step interrupted" },
       })
 
-    // Each drain is one turn and starts its own trace, whatever fiber woke it.
-    const drain = Effect.fn("SessionRunner.drain", { root: true })(function* (input: DrainInput) {
+    // Each drain is one turn; SessionExecution roots its trace, whatever fiber woke it.
+    const drain = Effect.fn("SessionRunner.drain")(function* (input: DrainInput) {
       const sessionID = input.sessionID
       const promotable = input.promotable ?? "input"
       let at: Position = input.at ?? { _tag: "Fresh", forced: false }

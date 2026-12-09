@@ -119,11 +119,12 @@ export const layer = Layer.effect(
           }),
         )
         .pipe(Effect.orDie)
-    const drain = Effect.fnUntraced(function* (
+    const drain = Effect.fn("Session.run", { root: true })(function* (
       sessionID: SessionSchema.ID,
       at: SessionRunner.Position,
       promotable: SessionInbox.Promotable,
     ): Effect.fn.Return<void, SessionRunner.RunError> {
+      yield* Effect.annotateCurrentSpan({ "session.id": sessionID })
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       const result = yield* SessionRunner.Service.use((runner) =>
