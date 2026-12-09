@@ -50,8 +50,10 @@ export interface LogInput {
 
 const FLUSH_INTERVAL_MS = 1000
 const MAX_BATCH = 100
-const MAX_QUEUED_SPANS = 500
-const MAX_QUEUED_LOGS = 1000
+const MAX_BATCH_SPANS = 500
+const MAX_BATCH_LOGS = 1000
+const MAX_QUEUED_SPANS = 20000
+const MAX_QUEUED_LOGS = 20000
 const MAX_ATTEMPTS = 10
 const RETRY_BASE_MS = 1000
 const RETRY_MAX_MS = 30000
@@ -171,16 +173,14 @@ const toLog = (target: State, entry: Logger.Options<unknown>): LogInput => {
 }
 
 const trimSpans = (target: State) => {
-  const overflow = target.spans.length - MAX_QUEUED_SPANS
-  if (overflow <= 0) return
-  const dropped = target.spans.splice(0, overflow)
+  if (target.spans.length <= MAX_QUEUED_SPANS) return
+  const dropped = target.spans.splice(0, target.spans.length - MAX_QUEUED_SPANS / 2)
   report(`dropped ${dropped.length} spans: queue exceeded ${MAX_QUEUED_SPANS}`)
 }
 
 const trimLogs = (target: State) => {
-  const overflow = target.logs.length - MAX_QUEUED_LOGS
-  if (overflow <= 0) return
-  const dropped = target.logs.splice(0, overflow)
+  if (target.logs.length <= MAX_QUEUED_LOGS) return
+  const dropped = target.logs.splice(0, target.logs.length - MAX_QUEUED_LOGS / 2)
   report(`dropped ${dropped.length} logs: queue exceeded ${MAX_QUEUED_LOGS}`)
 }
 
@@ -224,8 +224,10 @@ const flush = async (target: State) => {
   if (target.spans.length === 0 && target.logs.length === 0) return
   if (target.flushPromise !== undefined) return target.flushPromise
   if (Date.now() < target.nextAttemptAt) return
-  const spans = target.spans.splice(0)
-  const logs = target.logs.splice(0)
+  const spans = target.spans.slice(0, MAX_BATCH_SPANS)
+  const logs = target.logs.slice(0, MAX_BATCH_LOGS)
+  target.spans.splice(0, spans.length)
+  target.logs.splice(0, logs.length)
   target.flushPromise = send(target, spans, logs)
     .then(() => {
       target.attempt = 0
