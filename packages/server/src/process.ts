@@ -1,33 +1,33 @@
-export * as ServerProcess from "./process"
+export * as ServerProcess from './process'
 
-import { NodeHttpServer } from "@effect/platform-node"
-import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
-import { Bus } from "@opencode/core/bus"
-import { SessionRestart } from "@opencode/core/session/execution/restart"
-import { Automation } from "@opencode/core/automation"
-import { SessionSearchBuild } from "@opencode/core/session/search-build"
-import { InstallationEvent } from "@opencode/schema/installation-event"
-import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
-import { hasPersistentPtyConnectTicketURL } from "@opencode/protocol/groups/persistent-pty"
-import { hasBrowserTunnelUpgrade } from "@opencode/protocol/groups/experimental/browser-tunnel"
-import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
-import { hasMachineFileTicketURL, isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
-import { isPairingConnectURL } from "@opencode/protocol/groups/server"
-import { Global } from "@opencode/util/global"
-import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
-import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
-import { NetAddress } from "effect/net"
-import { createServer } from "node:http"
-import { ServerAuth } from "./auth"
-import { isAllowedCorsOrigin } from "./cors"
-import { machinesEnabled } from "./handlers/machine"
-import { authorizedRequest, unauthorizedResponse } from "./middleware/authorization"
-import { REDACTED_URL_PARAMS, withoutParentSpan } from "./request-tracing"
-import { RequestSite } from "./request-site"
-import { createRoutes } from "./routes"
-import { ServerInfo } from "./server-info"
-import { Status } from "./service-status"
-import type { ServerOptions } from "./options"
+import { NodeHttpServer } from '@effect/platform-node'
+import { BrowserTunnelGateway } from '@opencode/core/experimental/browser-tunnel'
+import { Bus } from '@opencode/core/bus'
+import { SessionRestart } from '@opencode/core/session/execution/restart'
+import { Automation } from '@opencode/core/automation'
+import { SessionSearchBuild } from '@opencode/core/session/search-build'
+import { InstallationEvent } from '@opencode/schema/installation-event'
+import { hasPtyConnectTicketURL } from '@opencode/protocol/groups/pty'
+import { hasPersistentPtyConnectTicketURL } from '@opencode/protocol/groups/persistent-pty'
+import { hasBrowserTunnelUpgrade } from '@opencode/protocol/groups/experimental/browser-tunnel'
+import { hasMcpClientTicketURL } from '@opencode/protocol/groups/mcp'
+import { hasMachineFileTicketURL, isMachineLinkUpgrade } from '@opencode/protocol/groups/machine'
+import { isPairingConnectURL } from '@opencode/protocol/groups/server'
+import { Global } from '@opencode/util/global'
+import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from 'effect'
+import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from 'effect/http'
+import { NetAddress } from 'effect/net'
+import { createServer } from 'node:http'
+import { ServerAuth } from './auth'
+import { isAllowedCorsOrigin } from './cors'
+import { machinesEnabled } from './handlers/machine'
+import { authorizedRequest, unauthorizedResponse } from './middleware/authorization'
+import { REDACTED_URL_PARAMS, trailContext, withoutParentSpan } from './request-tracing'
+import { RequestSite } from './request-site'
+import { createRoutes } from './routes'
+import { ServerInfo } from './server-info'
+import { Status } from './service-status'
+import type { ServerOptions } from './options'
 
 export interface Lifecycle<E = never, R = never> {
   readonly onListen: (
@@ -52,22 +52,22 @@ const errorResponseLogger = HttpMiddleware.make((app) =>
   ),
 )
 
-export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
+export const start = Effect.fn('ServerProcess.start')(function* <E, R>(
   options: ServerOptions,
   lifecycle?: Lifecycle<E, R>,
   transform?: Transform,
   remoteURLs?: () => ReadonlyArray<string>,
 ) {
   const password = options.password
-  const hostname = options.hostname ?? "127.0.0.1"
+  const hostname = options.hostname ?? '127.0.0.1'
   const port = Option.fromNullishOr(options.port)
   const shutdown = yield* Latch.make()
   const status = yield* Status.make()
   const bound = yield* listen({ hostname, port })
   const localURLs = () => {
     const address = bound.server.address()
-    if (address === null || typeof address === "string") return []
-    const host = address.family === "IPv6" ? `[${address.address}]` : address.address
+    if (address === null || typeof address === 'string') return []
+    const host = address.family === 'IPv6' ? `[${address.address}]` : address.address
     return ServerInfo.connectionURLs(`http://${host}:${address.port}`, hostname)
   }
   const urls = () => [...localURLs(), ...(remoteURLs?.() ?? [])]
@@ -79,7 +79,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     status,
     application,
     machinesFlag,
-    options.app?.version ?? "unknown",
+    options.app?.version ?? 'unknown',
     urls,
     Global.Path.tmp,
   )
@@ -88,6 +88,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     .serve(
       (transform ? transform(app) : app).pipe(
         RequestSite.middleware(options),
+        trailContext,
         HttpMiddleware.compression(),
         HttpMiddleware.cors({ allowedOrigins: (origin) => isAllowedCorsOrigin(origin, options), maxAge: 86_400 }),
       ),
@@ -138,7 +139,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     // Likewise the one-time session search build, once a location has sqlite_fts on.
     yield* Effect.forkIn(Context.get(context, SessionSearchBuild.Service).run, applicationScope)
     const boundAddress = bound.server.address()
-    if (boundAddress && typeof boundAddress !== "string") {
+    if (boundAddress && typeof boundAddress !== 'string') {
       const gateway = Context.get(context, BrowserTunnelGateway.Service)
       yield* gateway.addReservedLocalPort(boundAddress.port)
       yield* Scope.addFinalizer(applicationScope, gateway.removeReservedLocalPort(boundAddress.port))
@@ -162,11 +163,11 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
         Effect.andThen(
           Scope.close(applicationScope, Exit.failCause(cause)).pipe(
             Effect.catchCause((cleanupCause) =>
-              Effect.logError("failed to clean up background service boot", { cause: cleanupCause }),
+              Effect.logError('failed to clean up background service boot', { cause: cleanupCause }),
             ),
           ),
         ),
-        Effect.andThen(Effect.logError("background service boot failed", { cause })),
+        Effect.andThen(Effect.logError('background service boot failed', { cause })),
         Effect.andThen(Effect.never),
       )
     }),
@@ -201,9 +202,9 @@ function bind(hostname: string, port: number) {
 }
 
 function addressInUse(error: unknown) {
-  if (typeof error !== "object" || error === null || !("cause" in error)) return false
+  if (typeof error !== 'object' || error === null || !('cause' in error)) return false
   const cause = error.cause
-  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EADDRINUSE"
+  return typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'EADDRINUSE'
 }
 
 function dispatch(
@@ -215,7 +216,7 @@ function dispatch(
   urls: () => ReadonlyArray<string>,
   tmp: string,
 ): App {
-  const auth = ServerAuth.Config.of({ password: Option.fromNullishOr(password), username: "opencode" })
+  const auth = ServerAuth.Config.of({ password: Option.fromNullishOr(password), username: 'opencode' })
   const required = ServerAuth.required(auth)
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
@@ -223,18 +224,16 @@ function dispatch(
     const state = yield* status.current
     const app = yield* Ref.get(application)
     const machines = yield* Ref.get(machinesFlag)
-    const ready = state.type === "ready" && Option.isSome(app)
-    if (request.method === "GET" && url?.pathname === "/api/info" && !ready) {
+    const ready = state.type === 'ready' && Option.isSome(app)
+    if (request.method === 'GET' && url?.pathname === '/api/info' && !ready) {
       if (required && !(yield* authorizedRequest(request, auth))) return unauthorizedResponse(request)
       return yield* infoResponse(status, version, urls, tmp)
     }
     const ticket =
       url !== undefined &&
-      ((request.method === "GET" &&
-        (hasPtyConnectTicketURL(url) ||
-          hasPersistentPtyConnectTicketURL(url) ||
-          hasMcpClientTicketURL(url))) ||
-        ((request.method === "GET" || request.method === "HEAD") && hasMachineFileTicketURL(url)))
+      ((request.method === 'GET' &&
+        (hasPtyConnectTicketURL(url) || hasPersistentPtyConnectTicketURL(url) || hasMcpClientTicketURL(url))) ||
+        ((request.method === 'GET' || request.method === 'HEAD') && hasMachineFileTicketURL(url)))
     if (
       required &&
       !(url !== undefined && isPairingConnectURL(url)) &&
@@ -254,12 +253,12 @@ function dispatch(
 // Pre-router URL parsing must not normalize `..` or `//host`, nor allow `;` / `#` in the path portion before `?`,
 // where FindMyWay splits query parameters differently from WHATWG URL.
 function rawRequestURL(raw: string) {
-  if (!raw.startsWith("/") || raw.startsWith("//")) return undefined
-  const query = raw.indexOf("?")
+  if (!raw.startsWith('/') || raw.startsWith('//')) return undefined
+  const query = raw.indexOf('?')
   const pathname = query === -1 ? raw : raw.slice(0, query)
-  if (/[;#\\]/.test(pathname) || pathname.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment)))
+  if (/[;#\\]/.test(pathname) || pathname.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment)))
     return undefined
-  return URL.parse(raw, "http://localhost") ?? undefined
+  return URL.parse(raw, 'http://localhost') ?? undefined
 }
 
 const infoResponse = Effect.fnUntraced(function* (
@@ -272,25 +271,25 @@ const infoResponse = Effect.fnUntraced(function* (
   return HttpServerResponse.jsonUnsafe(
     { version, pid: process.pid, urls: urls(), paths: { tmp } },
     {
-      status: state.type === "ready" ? 200 : state.type === "failed" ? 500 : 503,
-      headers: state.type === "starting" || state.type === "stopping" ? { "retry-after": "1" } : undefined,
+      status: state.type === 'ready' ? 200 : state.type === 'failed' ? 500 : 503,
+      headers: state.type === 'starting' || state.type === 'stopping' ? { 'retry-after': '1' } : undefined,
     },
   )
 })
 
 function unavailable(status: Status.State) {
-  if (status.type === "failed")
+  if (status.type === 'failed')
     return HttpServerResponse.jsonUnsafe(
       {
-        code: "service_failed",
-        message: "The background service could not start.",
-        action: "Run `opencode service restart` after checking the service logs.",
+        code: 'service_failed',
+        message: 'The background service could not start.',
+        action: 'Run `opencode service restart` after checking the service logs.',
       },
       { status: 503 },
     )
   return HttpServerResponse.jsonUnsafe(
-    { code: status.type === "stopping" ? "service_stopping" : "service_starting" },
-    { status: 503, headers: { "retry-after": "1" } },
+    { code: status.type === 'stopping' ? 'service_stopping' : 'service_starting' },
+    { status: 503, headers: { 'retry-after': '1' } },
   )
 }
 

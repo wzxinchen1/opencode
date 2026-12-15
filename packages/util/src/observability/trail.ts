@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Layer, Logger, Option, References, Tracer } from "effect"
+import { Cause, Effect, Exit, Layer, Logger, Option, References, Tracer } from 'effect'
 
 export interface Options {
   readonly endpoint?: string
@@ -26,7 +26,7 @@ export interface SpanInput {
   readonly name: string
   readonly startMs: number
   readonly endMs: number | null
-  readonly status: "ok" | "error" | "running"
+  readonly status: 'ok' | 'error' | 'running'
   readonly sessionID: string | null
   readonly traceProjectId: string | null
   readonly projectId: string | null
@@ -41,6 +41,7 @@ export interface LogInput {
   readonly ts: number
   readonly level: string
   readonly project: string
+  readonly traceProjectId: string
   readonly sessionID: string | null
   readonly machine: string
   readonly message: string
@@ -77,14 +78,14 @@ interface State {
 }
 
 const report = (message: string, error?: unknown) => {
-  process.stderr.write(`trail: ${message}${error === undefined ? "" : `: ${String(error)}`}\n`)
+  process.stderr.write(`trail: ${message}${error === undefined ? '' : `: ${String(error)}`}\n`)
 }
 
 const spanId = (value: string, length: number, cache: Map<string, string>) => {
   if (value.length === length && /^[a-f0-9]+$/.test(value)) return value
   const cached = cache.get(value)
   if (cached !== undefined) return cached
-  const generated = globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, length)
+  const generated = globalThis.crypto.randomUUID().replaceAll('-', '').slice(0, length)
   cache.set(value, generated)
   return generated
 }
@@ -109,20 +110,30 @@ const toAttributes = (attributes: ReadonlyMap<string, unknown>) => {
 }
 
 const toSessionID = (attributes: ReadonlyMap<string, unknown>) => {
-  for (const key of ["session.id", "sessionID", "session_id"]) {
+  for (const key of ['session.id', 'sessionID', 'session_id']) {
     const value = attributes.get(key)
-    if (typeof value === "string") return value
+    if (typeof value === 'string') return value
   }
   return null
 }
 
 const toLogSessionID = (annotations: Record<string, unknown>, span: Tracer.AnySpan | undefined) => {
-  for (const key of ["session.id", "sessionID", "session_id"]) {
+  for (const key of ['session.id', 'sessionID', 'session_id']) {
     const value = annotations[key]
-    if (typeof value === "string") return value
+    if (typeof value === 'string') return value
   }
-  if (span !== undefined && span._tag === "Span") return toSessionID(span.attributes)
+  if (span !== undefined && span._tag === 'Span') return toSessionID(span.attributes)
   return null
+}
+
+const toTraceProjectId = (target: State, span: Tracer.AnySpan | undefined) => {
+  let current = span
+  while (current !== undefined && current._tag === 'Span') {
+    const traceProjectId = current.attributes.get('trail.traceProjectId')
+    if (typeof traceProjectId === 'string' && traceProjectId.length > 0) return traceProjectId
+    current = Option.getOrUndefined(current.parent)
+  }
+  return target.project
 }
 
 const toSpanError = (error: unknown): SpanError => {
@@ -133,7 +144,7 @@ const toSpanError = (error: unknown): SpanError => {
       stack: error.stack === undefined ? null : error.stack.slice(0, 20000),
     }
   }
-  return { name: "Error", message: String(error).slice(0, 4000), stack: null }
+  return { name: 'Error', message: String(error).slice(0, 4000), stack: null }
 }
 
 const toLogError = (cause: Cause.Cause<unknown>): LogError | null => {
@@ -148,9 +159,7 @@ const toLogError = (cause: Cause.Cause<unknown>): LogError | null => {
 
 const toLogMessage = (message: unknown, level: string) => {
   const items = Array.isArray(message) ? message : [message]
-  const text = items
-    .map((item) => (typeof item === "string" ? item : JSON.stringify(jsonSafe(item) ?? null)))
-    .join(" ")
+  const text = items.map((item) => (typeof item === 'string' ? item : JSON.stringify(jsonSafe(item) ?? null))).join(' ')
   return text.length === 0 ? level : text.slice(0, 4000)
 }
 
@@ -164,6 +173,7 @@ const toLog = (target: State, entry: Logger.Options<unknown>): LogInput => {
     ts: entry.date.getTime(),
     level,
     project: target.project,
+    traceProjectId: toTraceProjectId(target, span),
     sessionID: toLogSessionID(annotations, span),
     machine: target.machine,
     message: toLogMessage(entry.message, level),
@@ -199,10 +209,10 @@ const enqueue = (target: State) => {
 }
 
 const send = async (target: State, spans: SpanInput[], logs: LogInput[]) => {
-  const response = await fetch(`${target.endpoint.replace(/\/$/, "")}/api/ingest`, {
-    method: "POST",
+  const response = await fetch(`${target.endpoint.replace(/\/$/, '')}/api/ingest`, {
+    method: 'POST',
     headers: {
-      "content-type": "application/json",
+      'content-type': 'application/json',
       ...(target.token === undefined ? {} : { authorization: `Bearer ${target.token}` }),
     },
     body: JSON.stringify({ spans, logs }),
@@ -215,8 +225,8 @@ const send = async (target: State, spans: SpanInput[], logs: LogInput[]) => {
 }
 
 const retryable = (error: unknown) => {
-  const status = typeof error === "object" && error !== null && "status" in error ? error.status : undefined
-  if (typeof status !== "number") return true
+  const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
+  if (typeof status !== 'number') return true
   return status >= 500 || status === 408 || status === 429
 }
 
@@ -279,11 +289,11 @@ const exportSpan = (target: State, span: Tracer.NativeSpan, endTime: bigint, exi
     spanId: spanId(span.spanId, 16, target.spanIds),
     parentSpanId: parent === null ? null : spanId(parent.spanId, 16, target.spanIds),
     name: span.name.slice(0, 200),
-    startMs: status._tag === "Ended" ? Number(status.startTime / 1_000_000n) : Date.now(),
+    startMs: status._tag === 'Ended' ? Number(status.startTime / 1_000_000n) : Date.now(),
     endMs: Number(endTime / 1_000_000n),
-    status: Exit.isSuccess(exit) ? "ok" : "error",
+    status: Exit.isSuccess(exit) ? 'ok' : 'error',
     sessionID: toSessionID(span.attributes),
-    traceProjectId: target.project,
+    traceProjectId: toTraceProjectId(target, span),
     projectId: target.project,
     machine: target.machine,
     error: Exit.isSuccess(exit) ? null : toSpanError(Cause.squash(exit.cause)),
@@ -299,7 +309,7 @@ const makeTracer = (target: State) =>
       const native = new Tracer.NativeSpan(options)
       let ended = false
       return {
-        _tag: "Span",
+        _tag: 'Span',
         name: native.name,
         spanId: native.spanId,
         traceId: native.traceId,
@@ -336,9 +346,9 @@ export function make(options: Options) {
   if (options.endpoint === undefined || options.endpoint.length === 0) return undefined
   const target: State = {
     endpoint: options.endpoint,
-    project: options.project ?? "opencode",
-    systemTraceId: globalThis.crypto.randomUUID().replaceAll("-", ""),
-    machine: options.machine ?? "unknown",
+    project: options.project ?? 'opencode',
+    systemTraceId: globalThis.crypto.randomUUID().replaceAll('-', ''),
+    machine: options.machine ?? 'unknown',
     ...(options.token === undefined ? {} : { token: options.token }),
     spans: [],
     logs: [],
@@ -362,4 +372,4 @@ export function make(options: Options) {
   }
 }
 
-export * as Trail from "./trail.js"
+export * as Trail from './trail.js'

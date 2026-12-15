@@ -1,14 +1,14 @@
-export * as ServerFetch from "./fetch"
+export * as ServerFetch from './fetch'
 
-import { Context, Effect, flow, Layer } from "effect"
-import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/http"
-import { SessionRestart } from "@opencode/core/session/execution/restart"
-import type { LayerNode } from "@opencode/util/effect/layer-node"
-import { type CorsOptions, isAllowedCorsOrigin } from "./cors"
-import { RequestSite } from "./request-site"
-import { withoutParentSpan } from "./request-tracing"
-import { createRoutes } from "./routes"
-import type { ServerOptions } from "./options"
+import { Context, Effect, flow, Layer } from 'effect'
+import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from 'effect/http'
+import { SessionRestart } from '@opencode/core/session/execution/restart'
+import type { LayerNode } from '@opencode/util/effect/layer-node'
+import { type CorsOptions, isAllowedCorsOrigin } from './cors'
+import { RequestSite } from './request-site'
+import { trailContext, withoutParentSpan } from './request-tracing'
+import { createRoutes } from './routes'
+import type { ServerOptions } from './options'
 
 export interface BootOptions {
   /**
@@ -19,7 +19,7 @@ export interface BootOptions {
 }
 
 /** `make`, also returning the built service context, for callers (such as tests) that read services from it. */
-export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function* (
+export const makeWithContext = Effect.fn('ServerFetch.makeWithContext')(function* (
   options: ServerOptions = {},
   boot: BootOptions = {},
 ) {
@@ -32,6 +32,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
 export const middleware = (options: CorsOptions) =>
   flow(
     RequestSite.middleware(options),
+    trailContext,
     HttpMiddleware.cors({ allowedOrigins: (origin) => isAllowedCorsOrigin(origin, options), maxAge: 86_400 }),
   )
 
@@ -51,8 +52,8 @@ export const build = <A, E, R>(routes: Layer.Layer<A, E, R>) =>
 export const serve = Effect.fnUntraced(function* (
   context: Context.Context<HttpRouter.HttpRouter | SessionRestart.Service>,
   middleware: (
-    app: ReturnType<HttpRouter.HttpRouter["asHttpEffect"]>,
-  ) => ReturnType<HttpRouter.HttpRouter["asHttpEffect"]> = (app) => app,
+    app: ReturnType<HttpRouter.HttpRouter['asHttpEffect']>,
+  ) => ReturnType<HttpRouter.HttpRouter['asHttpEffect']> = (app) => app,
 ) {
   // Forked so the returned handler is never delayed; resumed drains are already logged and durably recorded by the
   // execution layer. The sweep runs in the built context, outside the caller's trace.
@@ -88,6 +89,6 @@ export const serve = Effect.fnUntraced(function* (
  * Object leaves the same durable signature as a killed process — replays orphaned turns on the
  * next boot, and the sweep is a no-op when nothing is suspended.
  */
-export const make = Effect.fn("ServerFetch.make")(function* (options: ServerOptions = {}, boot: BootOptions = {}) {
+export const make = Effect.fn('ServerFetch.make')(function* (options: ServerOptions = {}, boot: BootOptions = {}) {
   return (yield* makeWithContext(options, boot)).handler
 })
