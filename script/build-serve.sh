@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Build the current checkout once and roll it out to every deployment target.
-# Usage: script/build-serve.sh [restart|start|stop|status|none] [--skip-build|--deploy-only] [--skip-install] [--skip-remote]
+# Usage: script/build-serve.sh [restart|start|stop|status|none] [--skip-build|--deploy-only] [--skip-install]
 #   restart (default)  build, install on every target, then restart the unit
 #   start / stop       build, install, then start or stop the unit
 #   status             build, install, then check the unit is active
@@ -14,12 +14,13 @@
 #   OPENCODE_CHANNEL       build channel (default: dev, which shares the release database)
 #   OPENCODE_DEPLOY_ROOT   shared publish directory on this host (default: /mnt/d/wsl/opencode-deploy)
 #   OPENCODE_DEPLOY_UNC    the same directory as a Windows UNC path (default: \\192.168.50.236\D\wsl\opencode-deploy)
-#   OPENCODE_DEPLOY_HOSTS  space separated target names to limit the rollout
+#   OPENCODE_PM_BASE       PM WebUI base URL (default: https://code.ezword.online)
 #   BUN                    bun executable (default: bun from PATH, then ~/.bun/bin/bun)
 #
 # 本脚本不再下发 OPENCODE_SERVER_PASSWORD：deploy-target.sh 会删除目标机上的
 # 10-password.conf，opencode 以无认证模式运行（SECURITY.md 的未认证服务警告）。
-# Targets live in DEPLOY_TARGETS below as name|transport|address|distro|user|unit|bin.
+# Targets come from the PM machine table (GET $OPENCODE_PM_BASE/api/machines): every machine with an opencodeDeploy
+# profile is deployed as name|transport|address|distro|user|unit|bin; callers cannot pick a subset.
 # "local" installs from the shared directory through wsl.exe -u root on this
 # host. "winrm" runs PowerShell Invoke-Command into wsl.exe -u root on the
 # target; that session maps the shared directory, copies the artifact to the
@@ -38,16 +39,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 action=restart
 build=1
 install=1
-remote=1
 deploy_only=0
-hosts_filter="${OPENCODE_DEPLOY_HOSTS:-}"
 deploy_root="${OPENCODE_DEPLOY_ROOT:-/mnt/d/wsl/opencode-deploy}"
 deploy_unc="${OPENCODE_DEPLOY_UNC:-\\\\192.168.50.236\\D\\wsl\\opencode-deploy}"
-
-DEPLOY_TARGETS=(
-  "hp|local|||${USER}|${OPENCODE_SERVICE:-opencode}|${OPENCODE_BIN:-$HOME/.opencode/bin/opencode}"
-  "asus|winrm|192.168.50.200|Ubuntu-26.04|wzxin|opencode|/home/wzxin/.opencode/bin/opencode"
-)
 
 for arg in "$@"; do
   case "$arg" in
@@ -55,7 +49,6 @@ for arg in "$@"; do
     --skip-build) build=0 ;;
     --deploy-only) deploy_only=1; build=0 ;;
     --skip-install) install=0 ;;
-    --skip-remote) remote=0 ;;
     -h|--help) awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
   esac
@@ -100,6 +93,10 @@ if (( ! install )); then
   exit 0
 fi
 
+echo "==> read deploy targets from PM"
+targets="$("$bun" "$root/script/pm-targets.mjs")"
+mapfile -t DEPLOY_TARGETS <<< "$targets"
+
 if (( deploy_only )); then
   version="${OPENCODE_DEPLOY_VERSION:-}"
   if [[ -z "$version" ]]; then
@@ -131,8 +128,7 @@ else
   echo "==> published $version to $publish"
 fi
 
-if (( remote )); then
-  mkdir -p "$HOME/.opencode-deploy"
+mkdir -p "$HOME/.opencode-deploy"
   cat > "$HOME/.opencode-deploy/remote-run.ps1" <<'PS1'
 param(
   [Parameter(Mandatory=$true)][string]$Address,
@@ -166,8 +162,7 @@ Invoke-Command -ComputerName $Address -Credential $cred -ScriptBlock {
   Write-Output ("DEPLOY_EXIT=" + $LASTEXITCODE)
 } -ArgumentList $Share, $shareCred.UserName, $shareSecret, $Distro, $Action, $User, $Unit, $Bin, $Name
 PS1
-  ps1_win="$(wslpath -w "$HOME/.opencode-deploy/remote-run.ps1")"
-fi
+ps1_win="$(wslpath -w "$HOME/.opencode-deploy/remote-run.ps1")"
 
 failed=0
 summary=()
@@ -181,9 +176,6 @@ for spec in "${DEPLOY_TARGETS[@]}"; do
   target_user="${fields[4]}"
   unit="${fields[5]}"
   target_bin="${fields[6]}"
-
-  if [[ -n "$hosts_filter" && " $hosts_filter " != *" $name "* ]]; then continue; fi
-  if [[ "$transport" == winrm ]] && (( ! remote )); then continue; fi
 
   echo "==> deploy $name ($transport)"
   if [[ "$transport" == local ]]; then
