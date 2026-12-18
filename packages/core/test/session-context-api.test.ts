@@ -6,7 +6,6 @@ import { Environment } from "@opencode/core/environment/index"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Instructions } from "@opencode/core/instructions/index"
@@ -40,7 +39,7 @@ const api = Layer.succeed(CodeModeApi.Service, {
 const makeLayer = (sandbox: boolean) =>
   Layer.mergeAll(
     PluginTestLayer,
-    AppNodeBuilder.build(LayerNode.group([SessionContext.node, FileMutation.node, FileWrite.node, Formatter.node]), [
+    AppNodeBuilder.build(LayerNode.group([SessionContext.node, FileMutation.node, FileWrite.node]), [
       Location.node.replace(
         sandbox
           ? Layer.succeed(Location.Service, Location.Service.of({ directory, workspaceID, project }))

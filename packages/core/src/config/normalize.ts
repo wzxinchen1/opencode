@@ -7,8 +7,6 @@ import { Info } from "@opencode/schema/config"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import { ConfigCommand } from "@opencode/schema/config/command"
 import { ConfigCompaction } from "@opencode/schema/config/compaction"
-import { ConfigFormatter } from "@opencode/schema/config/formatter"
-import { ConfigLSP } from "@opencode/schema/config/lsp"
 import { ConfigMedia } from "@opencode/schema/config/media"
 import { ConfigModel } from "@opencode/schema/config/model"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
@@ -215,8 +213,6 @@ export function normalize(input: unknown): Result {
   normalizeExperimental(input, encoded, diagnostics)
   normalizeWatcher(input, encoded, diagnostics)
   normalizeTool(input, encoded, diagnostics)
-  normalizeSelection("formatter", input, encoded, diagnostics)
-  normalizeSelection("lsp", input, encoded, diagnostics)
 
   const model = own(input, "model")
     ? decodeValue(ConfigModel.Selection, input.model, ["model"], diagnostics)
@@ -542,29 +538,6 @@ function normalizeTool(input: Record<string, unknown>, encoded: Record<string, u
   }
   const tools = decodeMap(input.tool, ConfigTool.Info, ["tool"], diagnostics, decodeEncoded)
   if (Object.keys(tools).length || Object.keys(input.tool).length === 0) encoded.tool = tools
-}
-
-const selectionKeys = {
-  formatter: { info: ConfigFormatter.Info, entry: ConfigFormatter.Entry },
-  lsp: { info: ConfigLSP.Info, entry: ConfigLSP.Entry },
-} as const
-
-/** A selection map may switch its domain off with a boolean, otherwise it replaces entries by name. */
-function normalizeSelection(
-  key: keyof typeof selectionKeys,
-  input: Record<string, unknown>,
-  encoded: Record<string, unknown>,
-  diagnostics: Diagnostic[],
-) {
-  if (!own(input, key)) return
-  const value = input[key]
-  if (typeof value === "boolean") {
-    const decoded = decodeEncoded(selectionKeys[key].info, value, [key], diagnostics)
-    if (decoded !== undefined) encoded[key] = decoded
-    return
-  }
-  const entries = decodeMap(value, selectionKeys[key].entry, [key], diagnostics, decodeEncoded)
-  if (isRecord(value) && (!Object.keys(value).length || Object.keys(entries).length)) encoded[key] = entries
 }
 
 function migrateTools(value: unknown, diagnostics: Diagnostic[]) {

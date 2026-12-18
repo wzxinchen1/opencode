@@ -8,7 +8,6 @@ import { Bom } from "@opencode/util/bom"
 import { Flag } from "../../flag.js"
 import { toolFailure } from "../runtime.js"
 import { Environment } from "../../environment/index.js"
-import { Formatter } from "../../formatter.js"
 import { FileMutation } from "../../file-mutation.js"
 import { FileAccess } from "../../file-access.js"
 import { Patch } from "@opencode/util/patch"
@@ -52,7 +51,6 @@ export const Plugin = {
   effect: Effect.fn("PatchTool.Plugin")(function* (ctx: Context) {
     const access = yield* FileAccess.Service
     const fileMutation = yield* FileMutation.Service
-    const formatter = yield* Formatter.Service
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
 
@@ -258,30 +256,7 @@ export const Plugin = {
                   }),
                 { discard: true },
               )
-              const formatted = new Map<string, string>()
-              yield* Effect.forEach(
-                [...updates.values()].flatMap((update) => (update.content === null ? [] : [update.target])),
-                (target) =>
-                  Effect.gen(function* () {
-                    const current = yield* FileMutation.readText(target.environment.files, target.absolute).pipe(
-                      Effect.mapError((error) => fail(`Failed to read ${target.absolute}`, error)),
-                    )
-                    formatted.set(
-                      FileAccess.key(target),
-                      (yield* formatter.file(target))
-                        ? yield* FileMutation.syncTextBom(target.environment.files, target.absolute, current.bom).pipe(
-                            Effect.mapError((error) => fail(`Failed to sync ${target.absolute}`, error)),
-                          )
-                        : current.text,
-                    )
-                  }),
-                { discard: true },
-              )
-              const files = prepared.map((change) => {
-                if (change.type === "delete") return patchFile(change)
-                const target = change.type === "update" && change.moveTarget ? change.moveTarget : change.target
-                return patchFile(change, formatted.get(FileAccess.key(target)))
-              })
+              const files = prepared.map((change) => patchFile(change))
               return {
                 // The multi-file patch contract intentionally leaves structured output empty.
                 output: {},

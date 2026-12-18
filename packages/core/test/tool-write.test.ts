@@ -6,7 +6,6 @@ import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Environment } from "@opencode/core/environment/index"
@@ -38,12 +37,10 @@ const makeWriteFixture = () => {
     reads: Array<{ target: string; length?: number }>
     writes: string[]
     denyAction?: string
-    formatFile: (target: string) => Effect.Effect<boolean>
   } = {
     assertions: [],
     reads: [],
     writes: [],
-    formatFile: () => Effect.succeed(false),
   }
 
   const permission = permissionLayer({
@@ -63,11 +60,7 @@ const makeWriteFixture = () => {
       ),
   })
 
-  const formatter = Layer.mock(Formatter.Service, {
-    file: (target) => fixture.formatFile(target.absolute),
-  })
-
-  return Object.assign(fixture, { permission, formatter })
+  return Object.assign(fixture, { permission })
 }
 
 const withTool = <A, E, R>(
@@ -96,7 +89,6 @@ const withTool = <A, E, R>(
           })),
         ),
         Location.node.replace(activeLocation),
-        Formatter.node.replace(fixture.formatter),
         Permission.node.replace(fixture.permission),
         Config.node.replace(Config.testLayer()),
       ]),
@@ -153,26 +145,6 @@ describe("WriteTool", () => {
     }),
   )
 
-  it.live("formats the committed file", () =>
-    withTempDir((tmp) => {
-      const fixture = makeWriteFixture()
-      const target = path.join(tmp.path, "formatted.txt")
-      fixture.formatFile = (file) =>
-        Effect.promise(async () => {
-          await fs.writeFile(file, (await fs.readFile(file, "utf8")).toUpperCase())
-          return true
-        })
-      return withTool(tmp.path, fixture, (registry) =>
-        Effect.gen(function* () {
-          expect(yield* executeTool(registry, call({ path: "formatted.txt", content: "format me" }))).toMatchObject({
-            status: "completed",
-          })
-          expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("FORMAT ME")
-        }),
-      )
-    }),
-  )
-
   it.live("overwrites a relative existing file and reports that it wrote the file", () =>
     withTempDir((tmp) => {
       const fixture = makeWriteFixture()
@@ -213,11 +185,6 @@ describe("WriteTool", () => {
       const fixture = makeWriteFixture()
       const preserved = path.join(tmp.path, "preserved.txt")
       const deduplicated = path.join(tmp.path, "deduplicated.txt")
-      fixture.formatFile = (target) =>
-        Effect.promise(async () => {
-          await fs.writeFile(target, `\uFEFF\uFEFF\uFEFF${(await fs.readFile(target, "utf8")).replace(/^\uFEFF+/, "")}`)
-          return true
-        })
       return Effect.promise(() =>
         Promise.all([fs.writeFile(preserved, "\uFEFFbefore"), fs.writeFile(deduplicated, "\uFEFFbefore")]),
       ).pipe(

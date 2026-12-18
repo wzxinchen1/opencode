@@ -9,7 +9,6 @@ import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { Location } from "@opencode/core/location"
 import { FileAccess } from "@opencode/core/file-access"
 import { Permission } from "@opencode/core/permission"
@@ -49,14 +48,12 @@ const makeEditFixture = () => {
     denyAction?: string
     readAllowed: boolean
     afterRead: () => Effect.Effect<void>
-    formatFile: (target: string) => Effect.Effect<boolean>
   } = {
     assertions: [],
     writes: [],
     reads: 0,
     readAllowed: true,
     afterRead: () => Effect.void,
-    formatFile: () => Effect.succeed(false),
   }
 
   const permission = permissionLayer({
@@ -77,11 +74,7 @@ const makeEditFixture = () => {
       ),
   })
 
-  const formatter = Layer.mock(Formatter.Service, {
-    file: (target) => fixture.formatFile(target.absolute),
-  })
-
-  return Object.assign(fixture, { permission, formatter })
+  return Object.assign(fixture, { permission })
 }
 
 const withTool = <A, E, R>(
@@ -112,7 +105,6 @@ const withTool = <A, E, R>(
           })),
         ),
         Location.node.replace(activeLocation),
-        Formatter.node.replace(fixture.formatter),
         Permission.node.replace(fixture.permission),
         Config.node.replace(Config.testLayer()),
       ]),
@@ -186,34 +178,6 @@ describe("EditTool", () => {
                 ],
               })
               expect(edit.writes).toEqual([yield* Effect.promise(() => fs.realpath(target))])
-            }),
-          ),
-        ),
-      )
-    }),
-  )
-
-  it.live("returns the diff for final formatted content", () =>
-    withTempDir((tmp) => {
-      const edit = makeEditFixture()
-      const target = path.join(tmp.path, "formatted.txt")
-      edit.formatFile = (file) =>
-        Effect.promise(async () => {
-          await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace("after", "AFTER"))
-          return true
-        })
-      return Effect.promise(() => fs.writeFile(target, "before\n")).pipe(
-        Effect.andThen(
-          withTool(tmp.path, edit, (registry) =>
-            Effect.gen(function* () {
-              const settled = yield* executeTool(
-                registry,
-                call({ path: "formatted.txt", oldString: "before", newString: "after" }),
-              )
-              expect(settled.status).toBe("completed")
-              if (settled.status !== "completed") return
-              expect(settled.metadata?.files?.[0]?.patch).toContain("-before\n+AFTER")
-              expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("AFTER\n")
             }),
           ),
         ),
@@ -631,11 +595,6 @@ describe("EditTool", () => {
     withTempDir((tmp) => {
       const edit = makeEditFixture()
       const target = path.join(tmp.path, "windows.txt")
-      edit.formatFile = (file) =>
-        Effect.promise(async () => {
-          await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, ""))
-          return true
-        })
       return Effect.promise(() => fs.writeFile(target, "\uFEFFbefore\r\nrest\r\n")).pipe(
         Effect.andThen(
           withTool(tmp.path, edit, (registry) =>

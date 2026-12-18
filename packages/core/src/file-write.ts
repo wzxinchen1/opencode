@@ -7,7 +7,6 @@ import { Context, Effect, Layer } from "effect"
 import { Environment } from "./environment/index.js"
 import { FileAccess } from "./file-access.js"
 import { FileMutation } from "./file-mutation.js"
-import { Formatter } from "./formatter.js"
 import { Permission } from "./permission.js"
 import type { SessionErrors } from "./session/error.js"
 import { fileDiff } from "./tool/plugin/file-diff.js"
@@ -18,8 +17,6 @@ export interface WriteInput {
 }
 
 export interface Written extends FileMutation.TextWriteResult {
-  /** The file text after a formatter ran on it. */
-  readonly formatted?: string
 }
 
 export interface Interface {
@@ -34,12 +31,12 @@ export interface Interface {
     context: FileAccess.Invocation,
     preview?: FileDiff.Info,
   ) => Effect.Effect<void, Permission.Error | SessionErrors.NotFoundError>
-  /** Write approved text, keeping an existing UTF-8 BOM, then format the file. */
+  /** Write approved text, keeping an existing UTF-8 BOM. */
   readonly commit: (
     target: FileAccess.Target,
     content: string,
   ) => Effect.Effect<Written, Environment.NotFound | Environment.WrongKind | Environment.Failed>
-  /** Resolve, approve, write and format a whole file. */
+  /** Resolve, approve and write a whole file. */
   readonly write: (
     input: WriteInput,
     context: FileAccess.Invocation,
@@ -56,7 +53,6 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const access = yield* FileAccess.Service
     const fileMutation = yield* FileMutation.Service
-    const formatter = yield* Formatter.Service
     const permission = yield* Permission.Service
 
     const target = Effect.fn("FileWrite.target")(function* (file: string, context: FileAccess.Invocation) {
@@ -80,12 +76,7 @@ const layer = Layer.effect(
     })
 
     const commit = Effect.fn("FileWrite.commit")(function* (target: FileAccess.Target, content: string) {
-      const written = yield* fileMutation.writeTextPreservingBom({ target, content })
-      if (!(yield* formatter.file(target))) return written
-      return {
-        ...written,
-        formatted: yield* FileMutation.syncTextBom(target.environment.files, target.absolute, written.bom),
-      } satisfies Written
+      return yield* fileMutation.writeTextPreservingBom({ target, content })
     })
 
     const write = Effect.fn("FileWrite.write")(function* (input: WriteInput, context: FileAccess.Invocation) {
@@ -108,5 +99,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [FileAccess.node, FileMutation.node, Formatter.node, Permission.node],
+  deps: [FileAccess.node, FileMutation.node, Permission.node],
 })

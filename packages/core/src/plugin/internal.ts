@@ -18,7 +18,6 @@ import { Credential } from "../credential.js"
 import { aiClient } from "../effect/app-node-platform.js"
 import { ConfigAgentPlugin } from "../config/plugin/agent.js"
 import { ConfigCommandPlugin } from "../config/plugin/command.js"
-import { ConfigFormatterPlugin } from "../config/plugin/formatter.js"
 import { ConfigInstructionPlugin } from "../config/plugin/instruction.js"
 import { ConfigMcpPlugin } from "../config/plugin/mcp.js"
 import { ConfigObservers } from "../config/plugin/observers.js"
@@ -37,7 +36,6 @@ import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
 import { FileWrite } from "../file-write.js"
 import { Flag } from "../flag.js"
-import { Formatter } from "../formatter.js"
 import { Generate } from "../generate.js"
 import { Form } from "../form.js"
 import { FileSystem } from "../filesystem.js"
@@ -144,7 +142,6 @@ const nodes = [
   FileMutation.node,
   FileWrite.node,
   Flag.node,
-  Formatter.node,
   Generate.node,
   LocationWatcherPolicy.node,
   FileSystem.node,
@@ -250,7 +247,6 @@ const post = [
   BrowserPlugin,
   ConfigCommandPlugin.Plugin,
   ConfigObservers.compaction,
-  ConfigFormatterPlugin.Plugin,
   ConfigObservers.image,
   ConfigObservers.locationWatcher,
   ConfigObservers.shell,

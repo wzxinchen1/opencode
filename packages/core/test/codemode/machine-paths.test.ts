@@ -24,7 +24,7 @@ const context = {
 }
 
 const services = (directory: string, options?: CodeModeServiceOptions, permission?: Partial<Permission.Interface>) =>
-  codeModeServices(directory, permission, undefined, undefined, options)
+  codeModeServices(directory, permission, undefined, options)
 
 const create = (
   provided: Context.Context<CodeModeTool.Services>,

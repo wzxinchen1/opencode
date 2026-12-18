@@ -4,7 +4,6 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Instructions } from "@opencode/core/instructions/index"
@@ -105,7 +104,7 @@ const emptyInstructions = () => Effect.succeed(Instructions.empty)
 const makeContextLayer = (overrides: string | undefined) =>
   Layer.mergeAll(
     PluginTestLayer,
-    AppNodeBuilder.build(LayerNode.group([SessionContext.node, FileMutation.node, FileWrite.node, Formatter.node]), [
+    AppNodeBuilder.build(LayerNode.group([SessionContext.node, FileMutation.node, FileWrite.node]), [
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
       Mcp.node.replace(
         Layer.mock(Mcp.Service, {

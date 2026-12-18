@@ -355,7 +355,7 @@ export const Plugin = {
               }
               const result = yield* fileWrite.commit(target, replaced)
               const formatted =
-                result.formatted ?? (yield* FileMutation.readText(target.environment.files, target.absolute)).text
+                (yield* FileMutation.readText(target.environment.files, target.absolute)).text
               return {
                 output: `Edited ${result.resource} (${replacements} replacement${replacements === 1 ? "" : "s"})`,
                 metadata: { files: [fileDiff(result.resource, source, formatted)] },

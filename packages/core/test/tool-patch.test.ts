@@ -7,7 +7,6 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Environment } from "@opencode/core/environment/index"
 import { Config } from "@opencode/core/config"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { Location } from "@opencode/core/location"
 import { FileAccess } from "@opencode/core/file-access"
@@ -32,7 +31,6 @@ const patchToolNode = makeLocationNode({
     FileAccess.node,
     FileMutation.node,
     Environment.node,
-    Formatter.node,
     Location.node,
     Permission.node,
     Config.node,
@@ -49,7 +47,6 @@ let failWriteTarget: string | undefined
 let readsBeforeEditApproval = 0
 let editApproved = false
 let afterEditApproval = (): Effect.Effect<void> => Effect.void
-let formatFile = (_target: string): Effect.Effect<boolean> => Effect.succeed(false)
 
 const permission = permissionLayer({
   assert: (input) =>
@@ -72,10 +69,6 @@ const permission = permissionLayer({
     ),
 })
 
-const formatter = Layer.mock(Formatter.Service, {
-  file: (target) => formatFile(target.absolute),
-})
-
 const reset = () => {
   assertions.length = 0
   denyAction = undefined
@@ -85,7 +78,6 @@ const reset = () => {
   readsBeforeEditApproval = 0
   editApproved = false
   afterEditApproval = () => Effect.void
-  formatFile = () => Effect.succeed(false)
 }
 
 const withTool = <A, E, R>(
@@ -125,7 +117,6 @@ const withTool = <A, E, R>(
           })),
         ),
         Location.node.replace(activeLocation),
-        Formatter.node.replace(formatter),
         Permission.node.replace(permission),
         Config.node.replace(Config.testLayer()),
       ]),
@@ -327,27 +318,6 @@ describe("PatchTool", () => {
           }),
         ),
       )
-    }),
-  )
-
-  it.live("returns file diffs for final formatted content", () =>
-    withTempTool((directory, registry) => {
-      const target = path.join(directory, "formatted.txt")
-      formatFile = (file) =>
-        Effect.promise(async () => {
-          await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace("created", "FORMATTED"))
-          return true
-        })
-      return Effect.gen(function* () {
-        const settled = yield* executeTool(
-          registry,
-          call("*** Begin Patch\n*** Add File: formatted.txt\n+created\n*** End Patch"),
-        )
-        expect(settled.status).toBe("completed")
-        if (settled.status !== "completed") return
-        expect(settled.metadata?.files?.[0]?.patch).toContain("+FORMATTED")
-        expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("FORMATTED\n")
-      })
     }),
   )
 
@@ -726,11 +696,6 @@ describe("PatchTool", () => {
         const bom = "\uFEFF"
         const target = path.join(directory, "example.cs")
         yield* Effect.promise(() => fs.writeFile(target, `${bom}using System;\n\nclass Test {}\n`))
-        formatFile = (file) =>
-          Effect.promise(async () => {
-            await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, ""))
-            return true
-          })
         const settled = yield* executeTool(
           registry,
           call("*** Begin Patch\n*** Update File: example.cs\n@@\n class Test {}\n+class Next {}\n*** End Patch"),

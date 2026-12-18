@@ -10,7 +10,6 @@ import { Environment } from "@opencode/core/environment/index"
 import { FileAccess } from "@opencode/core/file-access"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -30,7 +29,6 @@ const patchToolNode = makeLocationNode({
     FileAccess.node,
     FileMutation.node,
     Environment.node,
-    Formatter.node,
     Location.node,
     Permission.node,
     Config.node,
@@ -68,7 +66,6 @@ const twoEnvironments = (directory: string) => {
       AppNodeBuilder.build(LayerNode.group([Tool.node, FileAccess.node, FileMutation.node, patchToolNode]), [
         ...other.replacements,
         FileAccess.node.replace(access),
-        Formatter.node.replace(Layer.mock(Formatter.Service, { file: () => Effect.succeed(false) })),
         Config.node.replace(Config.testLayer()),
       ]),
     ),

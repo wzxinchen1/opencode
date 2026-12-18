@@ -8,7 +8,6 @@ import { Environments } from "@opencode/core/environments"
 import type { FileAccess } from "@opencode/core/file-access"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -71,7 +70,6 @@ describe("FileWrite", () => {
                     ),
                   ),
                   Permission.node.replace(permissionLayer({ assert })),
-                  Formatter.node.mock({ file: () => Effect.succeed(false) }),
                 ],
               }),
               memoMap,

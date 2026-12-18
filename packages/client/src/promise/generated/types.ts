@@ -2716,33 +2716,11 @@ export type ConfigEntry =
         }
         snapshots?: boolean
         watcher?: { ignore?: Array<string> }
-        formatter?:
-          | boolean
-          | {
-              [x: string]: {
-                disabled?: boolean
-                command?: Array<string>
-                environment?: { [x: string]: string }
-                extensions?: Array<string>
-              }
-            }
-        lsp?:
-          | boolean
-          | {
-              [x: string]:
-                | { disabled: true }
-                | {
-                    command: Array<string>
-                    extensions?: Array<string>
-                    disabled?: boolean
-                    env?: { [x: string]: string }
-                    initialization?: { [x: string]: JsonValue }
-                  }
-            }
         media?: {
           image?: { auto_resize?: boolean; max_width?: number; max_height?: number; max_base64_bytes?: number }
         }
         tool_output?: { max_lines?: number; max_bytes?: number }
+        tool?: { [x: string]: { end_turn?: boolean } }
         mcp?: {
           timeout?: { startup?: number; catalog?: number; execution?: number }
           servers?: {

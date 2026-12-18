@@ -483,7 +483,7 @@ describe("Bun", () => {
     await Bun.write(path.join(tmp.path, "notes.txt"), "old\n")
     await Bun.write(path.join(tmp.path, "gone.txt"), "bye\n")
     const reads: string[] = []
-    const services = codeModeServices(tmp.path, undefined, undefined, (files) => ({
+    const services = codeModeServices(tmp.path, undefined, (files) => ({
       read: (file, range) => {
         reads.push(path.relative(tmp.path, file))
         return files.read(file, range)

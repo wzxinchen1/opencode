@@ -6,7 +6,6 @@ import { FileAccess } from "@opencode/core/file-access"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { Location } from "@opencode/core/location"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
@@ -27,7 +26,6 @@ export interface CodeModeServiceOptions {
 export const codeModeServices = (
   directory: string,
   permission: Partial<Permission.Interface> = { assert: () => Effect.void },
-  formatter: Formatter.Interface["file"] = () => Effect.succeed(false),
   files?: EnvironmentFilesTransform,
   options?: CodeModeServiceOptions,
 ) => {
@@ -53,7 +51,6 @@ export const codeModeServices = (
                 Location.Service.of(location({ directory: AbsolutePath.make(directory) })),
               ),
             ),
-            Formatter.node.replace(Layer.mock(Formatter.Service, { file: formatter })),
             Flag.node.replace(
               Layer.mock(Flag.Service, {
                 enabled: () => Effect.succeed(enabled),

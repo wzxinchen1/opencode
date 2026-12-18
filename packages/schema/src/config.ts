@@ -9,8 +9,6 @@ import { ConfigMedia } from "./config/media.js"
 import { ConfigCompaction } from "./config/compaction.js"
 import { ConfigCommand } from "./config/command.js"
 import { ConfigExperimental } from "./config/experimental.js"
-import { ConfigFormatter } from "./config/formatter.js"
-import { ConfigLSP } from "./config/lsp.js"
 import { ConfigMCP } from "./config/mcp.js"
 import { ConfigModel } from "./config/model.js"
 import { ConfigPlugin } from "./config/plugin.js"
@@ -74,12 +72,6 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   watcher: ConfigWatcher.Info.pipe(optional).annotate({
     description: "Filesystem watcher configuration",
-  }),
-  formatter: ConfigFormatter.Info.pipe(optional).annotate({
-    description: "Enable built-in formatters or configure formatter overrides",
-  }),
-  lsp: ConfigLSP.Info.pipe(optional).annotate({
-    description: "Enable built-in language servers or configure server overrides",
   }),
   media: ConfigMedia.Info.pipe(optional).annotate({
     description: "Media processing configuration",

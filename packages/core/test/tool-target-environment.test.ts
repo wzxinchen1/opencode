@@ -14,7 +14,6 @@ import { FileAccess } from "@opencode/core/file-access"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { Image } from "@opencode/core/image"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
 import { Location } from "@opencode/core/location"
@@ -50,7 +49,6 @@ const fileToolsNode = makeLocationNode({
     FileAccess.node,
     FileMutation.node,
     FileWrite.node,
-    Formatter.node,
     Image.node,
     Environment.node,
     Permission.node,
@@ -116,7 +114,6 @@ describe("file tools", () => {
         Effect.provide(
           AppNodeBuilder.build(LayerNode.group([Tool.node, fileToolsNode]), [
             ...other.replacements,
-            Formatter.node.replace(Layer.mock(Formatter.Service, { file: () => Effect.succeed(false) })),
             Config.node.replace(Config.testLayer()),
             Global.node.replace(Global.layerWith({ data: Global.Path.data })),
           ]),
@@ -174,7 +171,6 @@ describe("Code Mode Bun", () => {
             LayerNode.group([FileAccess.node, FileMutation.node, FileWrite.node, Location.node, Permission.node]),
             [
               ...other.replacements,
-              Formatter.node.replace(Layer.mock(Formatter.Service, { file: () => Effect.succeed(false) })),
             ],
           ),
         ),

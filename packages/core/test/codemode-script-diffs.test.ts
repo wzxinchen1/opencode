@@ -9,7 +9,6 @@ import { FileAccess } from "@opencode/core/file-access"
 import { FileMutation } from "@opencode/core/file-mutation"
 import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
-import { Formatter } from "@opencode/core/formatter"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -59,7 +58,6 @@ const patchNode = makeLocationNode({
     FileAccess.node,
     FileMutation.node,
     Environment.node,
-    Formatter.node,
     Location.node,
     Permission.node,
     Config.node,
@@ -95,7 +93,6 @@ const run = (directory: string, code: string) =>
           Location.node.replace(
             Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(directory) }))),
           ),
-          Formatter.node.replace(Layer.mock(Formatter.Service, { file: () => Effect.succeed(false) })),
           Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
           Config.node.replace(Config.testLayer()),
         ],
