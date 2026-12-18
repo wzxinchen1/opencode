@@ -3,9 +3,6 @@ import { Command } from "effect/cli"
 import { PrintLogs } from "../commands/commands"
 import { Spec } from "./spec"
 import { Global } from "@opencode/util/global"
-import { Updater } from "../services/updater"
-import { Config } from "../config"
-import { Npm } from "@opencode/util/npm"
 
 export type Input<Value> =
   Value extends Spec.Node<infer _Name, infer Command, infer _Commands>
@@ -14,29 +11,15 @@ export type Input<Value> =
       ? Input
       : never
 
-type RuntimeHandler = (
-  input: unknown,
-) => Effect.Effect<
-  void,
-  unknown,
-  FileSystem.FileSystem | Global.Service | Npm.Service | Updater.Service | Config.Service | Scope.Scope
->
+type RuntimeRequirements = FileSystem.FileSystem | Global.Service | Scope.Scope
+
+type RuntimeHandler = (input: unknown) => Effect.Effect<void, unknown, RuntimeRequirements>
+
 type Loader<Node extends Spec.Any> = () => Promise<{
-  default: (
-    input: Input<Node>,
-  ) => Effect.Effect<
-    void,
-    any,
-    FileSystem.FileSystem | Global.Service | Npm.Service | Updater.Service | Config.Service | Scope.Scope
-  >
+  default: (input: Input<Node>) => Effect.Effect<void, unknown, RuntimeRequirements>
 }>
-type ProvidedCommand = Command.Command<
-  string,
-  unknown,
-  unknown,
-  unknown,
-  FileSystem.FileSystem | Global.Service | Npm.Service | Updater.Service | Config.Service | Scope.Scope
->
+
+type ProvidedCommand = Command.Command<string, unknown, unknown, unknown, RuntimeRequirements>
 
 export type Handlers<Node extends Spec.Any> = keyof Node["commands"] extends never
   ? Loader<Node>
@@ -74,7 +57,10 @@ export function handlers<const Root extends Spec.Any>(root: Root, handlers: Hand
       result.push({ spec: node.spec, load: value.$ as () => Promise<{ default: RuntimeHandler }> })
       for (const alias of node.aliases) result.push({ spec: alias.spec, load: value.$ as () => Promise<{ default: RuntimeHandler }> })
     }
-    for (const [name, child] of Object.entries(node.commands)) add(child, value[name] as RuntimeHandlers)
+    for (const [name, child] of Object.entries(node.commands)) {
+      const next = value[name]
+      if (next) add(child, next as RuntimeHandlers)
+    }
   }
 
   add(root, handlers as RuntimeHandlers)
